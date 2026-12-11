@@ -151,10 +151,12 @@ jobs:
             run_cmd: ./rust/target/release/examples/smoke.exe
             setup_win: |
               choco install nvm -y --no-progress
-              $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
-              nvm version
-              nvm install 26.15.0
-              nvm use 26.15.0
+              $nvmDir = Join-Path $env:LOCALAPPDATA 'Author Software\nvm'
+              $nvmExe = Join-Path $nvmDir 'nvm.exe'
+              if (!(Test-Path $nvmExe)) { throw "nvm.exe not found at $nvmExe" }
+              & $nvmExe version
+              & $nvmExe install 26.15.0
+              & $nvmExe use 26.15.0
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               node --version
               npm --version
@@ -237,6 +239,6 @@ jobs:
             -w /root \
             -- /bin/sh -c '
               apt-get update
-              apt-get install -y --no-install-recommends curl ca-certificates tar gzip xz-utils
+              apt-get install -y --no-install-recommends curl ca-certificates tar gzip xz-utils libatomic1
               smoke
             '

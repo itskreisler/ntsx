@@ -430,7 +430,7 @@ pub fn std_command(program: &Path) -> StdCommand {
     {
         if is_batch_file(program) {
             let mut cmd = StdCommand::new("cmd");
-            cmd.arg("/C").arg(program);
+            cmd.arg("/D").arg("/C").arg("call").arg(program);
             return cmd;
         }
     }
@@ -442,7 +442,7 @@ fn async_command(program: &Path) -> AsyncCommand {
     {
         if is_batch_file(program) {
             let mut cmd = AsyncCommand::new("cmd");
-            cmd.arg("/C").arg(program);
+            cmd.arg("/D").arg("/C").arg("call").arg(program);
             return cmd;
         }
     }

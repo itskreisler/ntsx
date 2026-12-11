@@ -25,6 +25,12 @@ const MANAGER_ENV: &[&str] = &[
     "N_PREFIX",
     "VOLTA_HOME",
     "NTSX_DEFAULT_NODE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "ChocolateyInstall",
+    "PROGRAMFILES",
+    "ProgramW6432",
 ];
 
 pub fn bin() -> &'static str {

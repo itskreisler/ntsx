@@ -197,6 +197,20 @@ fn winget_portable_link_node_is_found() {
     assert_stdout_contains(&out, "winget-link");
 }
 
+#[cfg(windows)]
+#[test]
+fn node_cmd_shim_in_a_path_with_spaces_is_launchable() {
+    let mut case = Case::new("node-path-spaces");
+    let scratch_path = case.dir.path.clone();
+    case.dir.path = case.dir.path.join("node manager with spaces");
+    case.install_appdata_manager_node("fnm", "26.15.0");
+    case.dir.path = scratch_path;
+    case.env("NTSX_NODE_STDOUT", "node-with-spaces");
+    let out = run_node_runtime(&case, &[]);
+    assert_success(&out);
+    assert_stdout_contains(&out, "node-with-spaces");
+}
+
 #[test]
 fn volta_local_appdata_layout_is_found_without_env_vars() {
     let mut case = Case::new("node-appdata-volta");
