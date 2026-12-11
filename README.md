@@ -315,7 +315,9 @@ Use `--local-bin` to force `~/.local/bin` on Linux. On Windows, the installer al
 npx -y @kreisler/ntsx --install --local-bin
 ```
 
-The npm package is a TypeScript installer only. It downloads the matching platform binary from the GitHub Release for its package version; those binaries are built and released only after the Rust tests and CI smoke tests pass.
+The npm package is a TypeScript installer only. It downloads the matching platform binary from the GitHub Release for its package version (`0.1.9`); those binaries are built and released only after the Rust tests and CI smoke tests pass — pushing a new Git tag (e.g., `git tag v0.1.9`) triggers the release workflow to build and publish the new binaries.
+
+**After pushing a new tag:** The next `npx -y @kreisler/ntsx --install` will download the latest released version. The workflow automatically builds binaries for Linux (x86_64, aarch64) and Windows (x86_64, aarch64) and uploads them as release assets.
 
 **Requirements:** Node ≥ 26. To develop the installer from this repository, run `npm install && npm run build`; Rust/Cargo is required for the native CLI and tests.
 
