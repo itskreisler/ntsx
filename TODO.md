@@ -13,4 +13,4 @@
 - [x] Script metadata — Header inline con dependencias y versión de Node
 - [x] Manejo de errores — Casos edge y señales (SIGINT, SIGTERM)
 - [x] Cross-platform Rust targets — windows-x86_64, windows-aarch64, linux-x86_64, linux-aarch64 (MacOS discarded)
-- [x] Test suite isolation — Subdirectorios aislados test/node/, test/linux/, test/windows/
+- [x] Suite de pruebas en Rust — Tests unitarios e integración en `rust/tests/`

@@ -37,13 +37,13 @@ cargo build --release
 ### Testing
 ```bash
 # Test with --node flag (downloads and uses specific Node version)
-ntsx run --with chalk --node 24.1.0 -e "import c from 'chalk'; console.log(c.green('hello world'))"
+ntsx run --with chalk --node 26.15.0 -e "import c from 'chalk'; console.log(c.green('hello world'))"
 
 # Test without --node flag (uses system node)
 ntsx run --with chalk -e "import c from 'chalk'; console.log(c.blue('hello without node flag'))"
 
 # Debug logging
-ntsx run --with chalk --node 24.1.0 -e "..." --debug
+ntsx run --with chalk --node 26.15.0 -e "..." --debug
 ```
 
 ## Environment Verification (Run Before Building)

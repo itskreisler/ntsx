@@ -1,7 +1,7 @@
 {
   "name": "@kreisler/ntsx",
   "version": "0.1.8",
-  "description": "Run Node/TS scripts with ephemeral dependencies (uv-style --with) via npm cache + symlink",
+  "description": "Install the ntsx native binary for your platform",
   "type": "module",
   "license": "MIT",
   "publishConfig": {
@@ -26,26 +26,20 @@
     "ntsx": "dist/ntsx.js"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "scripts": {
     "build": "tsup",
     "build:rust": "cd rust && bash build.sh",
-    "dev": "tsx src/index.ts -- --help",
+    "prepare": "npm run build",
+    "dev": "tsx src/index.ts --help",
     "typecheck": "tsc --noEmit",
-    "test:node": "npm run build && node --test --test-concurrency=1 test/node/*.test.mjs",
-    "test:linux": "npm run build:rust && USE_RUST_BIN=1 node --test --test-concurrency=1 test/linux/*.test.mjs",
-    "test:windows": "npm run build:rust && USE_RUST_BIN=1 node --test --test-concurrency=1 test/windows/*.test.mjs",
-    "test:rust": "npm run test:linux",
-    "test": "npm run test:node && npm run test:rust",
-    "prepublishOnly": "npm run build"
-  },
-  "dependencies": {
-    "commander": "^15.0.0",
-    "zod": "latest"
+    "test:rust": "cargo test --manifest-path rust/Cargo.toml",
+    "test": "npm run test:rust"
   },
   "devDependencies": {
     "@types/node": "^26.4.1",
+    "commander": "^15.0.0",
     "tsup": "latest",
     "tsx": "latest",
     "typescript": "latest"

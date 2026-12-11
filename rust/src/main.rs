@@ -6,7 +6,17 @@ mod run;
 
 use clap::Parser;
 use cli::{CacheCommand, Cli, Command as CliCommand, ToolCommand};
+use std::path::Path;
 use std::process::ExitCode;
+
+/// Node.js exit codes are 0..=255. Never let a value wrap around to success.
+fn exit_code(code: i32) -> ExitCode {
+    if (0..=255).contains(&code) {
+        ExitCode::from(code as u8)
+    } else {
+        ExitCode::from(1)
+    }
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -38,7 +48,7 @@ async fn main() -> ExitCode {
                 debug: args.debug,
             };
             match run::run(opts).await {
-                Ok(code) => ExitCode::from(code as u8),
+                Ok(code) => exit_code(code),
                 Err(err) => {
                     eprintln!("ntsx: ERROR: {err}");
                     ExitCode::from(1)
@@ -46,16 +56,32 @@ async fn main() -> ExitCode {
             }
         }
         CliCommand::Lock(args) => {
-            let meta = run::parse_script_metadata(std::path::Path::new(&args.script)).unwrap_or_default();
-            let effective_node = args.node.or(meta.node);
-            if let Ok(node_bin) = node_version::resolve_node_binary(effective_node.as_deref(), true).await {
-                if let Some(parent) = node_bin.parent() {
-                    let path_env = std::env::var("PATH").unwrap_or_default();
-                    let path_sep = if cfg!(windows) { ";" } else { ":" };
-                    std::env::set_var("PATH", format!("{}{path_sep}{path_env}", parent.display()));
-                }
+            if !Path::new(&args.script).is_file() {
+                eprintln!("ntsx: ERROR: Script not found: {}", args.script);
+                return ExitCode::from(1);
             }
-            match run::generate_lockfile(&args.script, &args.with).await {
+            let meta = match run::parse_script_metadata(Path::new(&args.script)) {
+                Ok(meta) => meta,
+                Err(err) => {
+                    eprintln!("ntsx: ERROR: Metadata error: {err}");
+                    return ExitCode::from(1);
+                }
+            };
+            let effective_node = args.node.or(meta.node);
+            let node_bin =
+                match node_version::resolve_node_binary(effective_node.as_deref(), true).await {
+                    Ok(bin) => bin,
+                    Err(err) => {
+                        eprintln!("ntsx: ERROR: {err}");
+                        return ExitCode::from(1);
+                    }
+                };
+            if let Some(parent) = node_bin.parent() {
+                let path_env = std::env::var("PATH").unwrap_or_default();
+                let path_sep = if cfg!(windows) { ";" } else { ":" };
+                std::env::set_var("PATH", format!("{}{path_sep}{path_env}", parent.display()));
+            }
+            match run::generate_lockfile(&args.script, &args.with, Some(&node_bin)).await {
                 Ok(lock_path) => {
                     println!("Lockfile generated at {lock_path}");
                     ExitCode::SUCCESS
@@ -74,30 +100,42 @@ async fn main() -> ExitCode {
                         eprintln!("ntsx: tool name required");
                         return ExitCode::from(1);
                     }
-                    (args.node, args.tool_args[0].clone(), args.tool_args[1..].to_vec())
+                    (
+                        args.node,
+                        args.tool_args[0].clone(),
+                        args.tool_args[1..].to_vec(),
+                    )
                 }
             };
 
-            let node_bin = match node_version::resolve_node_binary(requested_node.as_deref(), true).await {
-                Ok(bin) => bin,
-                Err(err) => {
-                    eprintln!("ntsx: {err}");
-                    return ExitCode::from(1);
-                }
-            };
-
-            if requested_node.is_some() {
-                if let Some(parent) = node_bin.parent() {
-                    if let Ok(path_env) = std::env::var("PATH") {
-                        let path_sep = if cfg!(windows) { ";" } else { ":" };
-                        std::env::set_var("PATH", format!("{}{path_sep}{path_env}", parent.display()));
+            let node_bin =
+                match node_version::resolve_node_binary(requested_node.as_deref(), true).await {
+                    Ok(bin) => bin,
+                    Err(err) => {
+                        eprintln!("ntsx: {err}");
+                        return ExitCode::from(1);
                     }
+                };
+
+            if let Some(parent) = node_bin.parent() {
+                if let Ok(path_env) = std::env::var("PATH") {
+                    let path_sep = if cfg!(windows) { ";" } else { ":" };
+                    std::env::set_var("PATH", format!("{}{path_sep}{path_env}", parent.display()));
                 }
             }
 
-            let target_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let target_dir =
+                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
 
-            let stash = match cache::prepare_cache(std::slice::from_ref(&tool_name), &target_dir, true, &[], false).await {
+            let stash = match cache::prepare_cache(
+                std::slice::from_ref(&tool_name),
+                &target_dir,
+                true,
+                &[],
+                false,
+            )
+            .await
+            {
                 Ok(s) => s,
                 Err(err) => {
                     eprintln!("ntsx: {err}");
@@ -147,27 +185,30 @@ async fn main() -> ExitCode {
             let mut found_bin: Option<std::path::PathBuf> = None;
 
             for b in &possible_bins {
-                let cand = bin_dir.join(b);
-                if cand.is_file() {
-                    found_bin = Some(cand);
-                    break;
-                }
                 if cfg!(windows) {
+                    // Prefer .exe over .cmd: nvm-windows v2 exposes global
+                    // package shims as .exe rather than .cmd.
+                    let cand_exe = bin_dir.join(format!("{b}.exe"));
+                    if cand_exe.is_file() {
+                        found_bin = Some(cand_exe);
+                        break;
+                    }
                     let cand_cmd = bin_dir.join(format!("{b}.cmd"));
                     if cand_cmd.is_file() {
                         found_bin = Some(cand_cmd);
                         break;
                     }
-                    let cand_exe = bin_dir.join(format!("{b}.exe"));
-                    if cand_exe.is_file() {
-                        found_bin = Some(cand_exe);
+                } else {
+                    let cand = bin_dir.join(b);
+                    if cand.is_file() {
+                        found_bin = Some(cand);
                         break;
                     }
                 }
             }
 
             let mut child_cmd = if let Some(ref bin_path) = found_bin {
-                let mut cmd = std::process::Command::new(bin_path);
+                let mut cmd = run::std_command(bin_path);
                 cmd.args(&tool_args);
                 cmd
             } else {
@@ -199,7 +240,7 @@ async fn main() -> ExitCode {
                         std::path::PathBuf::from("npx")
                     }
                 };
-                let mut cmd = std::process::Command::new(npx_cmd);
+                let mut cmd = run::std_command(&npx_cmd);
                 cmd.arg("-y").arg(&tool_name);
                 cmd.args(&tool_args);
                 cmd
@@ -223,7 +264,7 @@ async fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
-            ExitCode::from(status.code().unwrap_or(1) as u8)
+            exit_code(status.code().unwrap_or(1))
         }
         CliCommand::Cache(args) => match args.command {
             CacheCommand::Clean { force } => match cache::clean_cache(force).await {
@@ -246,10 +287,20 @@ async fn main() -> ExitCode {
                 println!("{}", config::get_cache_root().display());
                 ExitCode::SUCCESS
             }
-            CacheCommand::Prune => {
-                println!("Cache pruned");
-                ExitCode::SUCCESS
-            }
+            CacheCommand::Prune => match cache::prune_cache().await {
+                Ok(res) => {
+                    println!(
+                        "Cache pruned ({} item(s), freed {})",
+                        res.removed,
+                        cache::fmt_bytes(res.size_freed)
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("ntsx: {err}");
+                    ExitCode::from(1)
+                }
+            },
             CacheCommand::Stats => match cache::cache_stats().await {
                 Ok(stats) => {
                     if !stats.exists {

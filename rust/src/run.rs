@@ -243,10 +243,11 @@ pub fn parse_metadata_string(content: &str) -> Result<ScriptMetadata, String> {
 pub async fn generate_lockfile(
     script_path_str: &str,
     with_list: &[String],
+    node_bin: Option<&Path>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let script_path = PathBuf::from(script_path_str);
-    let abs_script =
-        fs::canonicalize(&script_path).map_err(|_| format!("Script not found: {script_path_str}"))?;
+    let abs_script = fs::canonicalize(&script_path)
+        .map_err(|_| format!("Script not found: {script_path_str}"))?;
     let path_str = abs_script.to_string_lossy().to_string();
     let clean_script = if cfg!(windows) && path_str.starts_with(r"\\?\") {
         PathBuf::from(&path_str[4..])
@@ -268,51 +269,60 @@ pub async fn generate_lockfile(
         }
     }
 
-    let stash = prepare_cache(&combined_specs, &target_dir, true, &[], false).await?;
-
     let installed_node_modules = target_dir.join("node_modules");
     let mut dependencies = BTreeMap::new();
 
-    for spec in &combined_specs {
-        let (pkg_name, _) = parse_spec(spec);
-        let pkg_json_path = installed_node_modules.join(&pkg_name).join("package.json");
+    if !combined_specs.is_empty() {
+        let stash = prepare_cache(&combined_specs, &target_dir, true, &[], false).await?;
 
-        let dep_info = if let Ok(raw_pkg) = fs::read(&pkg_json_path) {
-            let mut hasher = Sha256::new();
-            hasher.update(&raw_pkg);
-            let result = hasher.finalize();
-            let integrity = format!("sha256-{:x}", result);
+        for spec in &combined_specs {
+            let (pkg_name, _) = parse_spec(spec);
+            let pkg_json_path = installed_node_modules.join(&pkg_name).join("package.json");
 
-            let parsed: serde_json::Value = serde_json::from_slice(&raw_pkg).unwrap_or_default();
-            let ver = parsed
-                .get("version")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown")
-                .to_string();
+            let dep_info = if let Ok(raw_pkg) = fs::read(&pkg_json_path) {
+                let mut hasher = Sha256::new();
+                hasher.update(&raw_pkg);
+                let result = hasher.finalize();
+                let integrity = format!("sha256-{:x}", result);
 
-            LockfileDependency {
-                version: ver,
-                integrity: Some(integrity),
-            }
-        } else {
-            LockfileDependency {
-                version: "unknown".to_string(),
-                integrity: None,
-            }
-        };
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(&raw_pkg).unwrap_or_default();
+                let ver = parsed
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown")
+                    .to_string();
 
-        dependencies.insert(pkg_name, dep_info);
+                LockfileDependency {
+                    version: ver,
+                    integrity: Some(integrity),
+                }
+            } else {
+                LockfileDependency {
+                    version: "unknown".to_string(),
+                    integrity: None,
+                }
+            };
+
+            dependencies.insert(pkg_name, dep_info);
+        }
+
+        restore_node_modules(&installed_node_modules, stash).await?;
     }
 
-    restore_node_modules(&installed_node_modules, stash).await?;
-
-    let node_ver = match StdCommand::new("node").arg("--version").output() {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .trim_start_matches('v')
-            .to_string(),
-        _ => "22.0.0".to_string(),
-    };
+    let default_node = PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" });
+    let node_path = node_bin.map(Path::to_path_buf).unwrap_or(default_node);
+    let node_output = std_command(&node_path).arg("--version").output()?;
+    if !node_output.status.success() {
+        return Err(format!("Node.js version command failed with {}", node_output.status).into());
+    }
+    let node_ver = String::from_utf8_lossy(&node_output.stdout)
+        .trim()
+        .trim_start_matches('v')
+        .to_string();
+    if node_ver.is_empty() {
+        return Err("Node.js version command returned no version".into());
+    }
 
     let lock_data = LockfileData {
         version: 1,
@@ -366,17 +376,77 @@ fn detect_non_utf8_encoding(path: &Path) -> Option<String> {
     None
 }
 
-fn split_args(raws: &[String]) -> Vec<String> {
+pub(crate) fn split_args(raws: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for raw in raws {
-        for token in raw.split_whitespace() {
-            let t = token.trim_matches(|c| c == '\'' || c == '"');
-            if !t.is_empty() {
-                out.push(t.to_string());
+        let mut current = String::new();
+        let mut quote: Option<char> = None;
+        let mut had_quote = false;
+
+        for ch in raw.chars() {
+            if let Some(q) = quote {
+                if ch == q {
+                    quote = None;
+                    had_quote = true;
+                } else {
+                    current.push(ch);
+                }
+                continue;
             }
+            if ch == '\'' || ch == '"' {
+                quote = Some(ch);
+                had_quote = true;
+                continue;
+            }
+            if ch.is_whitespace() {
+                if !current.is_empty() || had_quote {
+                    out.push(std::mem::take(&mut current));
+                    had_quote = false;
+                }
+            } else {
+                current.push(ch);
+            }
+        }
+        if !current.is_empty() || had_quote {
+            out.push(current);
         }
     }
     out
+}
+
+#[cfg(windows)]
+fn is_batch_file(program: &Path) -> bool {
+    program
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+}
+
+/// Build a `std::process::Command` that also works when the executable is a
+/// Windows `.cmd`/`.bat` shim (`npm.cmd`, `npx.cmd`, `tsx.cmd`, ...). CreateProcess
+/// cannot start batch files directly; they need `cmd /C`.
+pub fn std_command(program: &Path) -> StdCommand {
+    #[cfg(windows)]
+    {
+        if is_batch_file(program) {
+            let mut cmd = StdCommand::new("cmd");
+            cmd.arg("/D").arg("/C").arg("call").arg(program);
+            return cmd;
+        }
+    }
+    StdCommand::new(program)
+}
+
+fn async_command(program: &Path) -> AsyncCommand {
+    #[cfg(windows)]
+    {
+        if is_batch_file(program) {
+            let mut cmd = AsyncCommand::new("cmd");
+            cmd.arg("/D").arg("/C").arg("call").arg(program);
+            return cmd;
+        }
+    }
+    AsyncCommand::new(program)
 }
 
 fn dev_log(debug: bool, msg: &str) {
@@ -466,8 +536,8 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
     let mut effective_with_list = Vec::new();
     for dep in locked_deps
         .into_iter()
-        .chain(metadata_deps.into_iter())
-        .chain(opts.with_list.into_iter())
+        .chain(metadata_deps)
+        .chain(opts.with_list)
     {
         if !effective_with_list.contains(&dep) {
             effective_with_list.push(dep);
@@ -552,8 +622,17 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
 
         if is_ts {
             if let Some(ref c_dir) = custom_node_dir {
-                let npx_path = c_dir.join(if cfg!(windows) { "npx.cmd" } else { "npx" });
-                child_cmd = AsyncCommand::new(npx_path);
+                let npx_path = if cfg!(windows) {
+                    let npx_exe = c_dir.join("npx.exe");
+                    if npx_exe.is_file() {
+                        npx_exe
+                    } else {
+                        c_dir.join("npx.cmd")
+                    }
+                } else {
+                    c_dir.join("npx")
+                };
+                child_cmd = async_command(&npx_path);
                 child_args.push("-y".to_string());
                 child_args.push("tsx".to_string());
 
@@ -575,7 +654,7 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
             } else {
                 let tsx_bin = which("tsx");
                 if let Some(tsx_path) = tsx_bin {
-                    child_cmd = AsyncCommand::new(tsx_path);
+                    child_cmd = async_command(&tsx_path);
                 } else {
                     let node_dir = actual_node_bin.parent().unwrap();
                     let npx_path = if cfg!(windows) {
@@ -588,7 +667,7 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
                     } else {
                         node_dir.join("npx")
                     };
-                    child_cmd = AsyncCommand::new(npx_path);
+                    child_cmd = async_command(&npx_path);
                     child_args.push("-y".to_string());
                     child_args.push("tsx".to_string());
                 }
@@ -610,7 +689,7 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
                 }
             }
         } else {
-            child_cmd = AsyncCommand::new(&actual_node_bin);
+            child_cmd = async_command(&actual_node_bin);
 
             for arg in split_args(&opts.node_args) {
                 child_args.push(arg);
@@ -645,6 +724,19 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
                 )
             })?;
 
+        #[cfg(unix)]
+        let terminate = async {
+            use tokio::signal::unix::{signal, SignalKind};
+            match signal(SignalKind::terminate()) {
+                Ok(mut stream) => {
+                    stream.recv().await;
+                }
+                Err(_) => std::future::pending::<()>().await,
+            }
+        };
+        #[cfg(not(unix))]
+        let terminate = std::future::pending::<()>();
+
         tokio::select! {
             status_res = child.wait() => {
                 match status_res {
@@ -657,9 +749,225 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
                 eprintln!("\nntsx: process interrupted (SIGINT)");
                 Ok(130)
             }
+            _ = terminate => {
+                let _ = child.kill().await;
+                eprintln!("\nntsx: process interrupted (SIGTERM)");
+                Ok(143)
+            }
         }
     }
     .await;
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn batch_commands_support_paths_with_spaces() {
+        let dir =
+            std::env::temp_dir().join(format!("ntsx batch command test {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("echo args.cmd");
+        fs::write(&script, "@echo off\r\necho %~1\r\n").unwrap();
+
+        let output = std_command(&script).arg("sync-ok").output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "sync-ok");
+
+        let output = async_command(&script)
+            .arg("async-ok")
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "async-ok");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_typescript_extensions() {
+        for path in ["a.ts", "a.mts", "a.cts", "a.tsx", "/tmp/a.ts"] {
+            assert!(is_ts_file(path), "{path}");
+        }
+        for path in ["a.js", "a.mjs", "a.cjs", "a.jsx", "a.json", "a"] {
+            assert!(!is_ts_file(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn splits_grouped_and_quoted_arguments() {
+        let raw = vec![
+            "--tsconfig=./tsconfig.json --env-file=.env".to_string(),
+            "--title='Hello World'".to_string(),
+            "plain".to_string(),
+        ];
+        assert_eq!(
+            split_args(&raw),
+            vec![
+                "--tsconfig=./tsconfig.json",
+                "--env-file=.env",
+                "--title=Hello World",
+                "plain"
+            ]
+        );
+    }
+
+    #[test]
+    fn metadata_is_ignored_without_an_ntsx_marker() {
+        let source = "/**\n * @param {string} name\n * @returns {string}\n */\nconsole.log('x')\n";
+        let meta = parse_metadata_string(source).unwrap();
+        assert!(meta.dependencies.is_empty());
+        assert!(meta.node.is_none());
+        assert!(meta.runtime.is_none());
+    }
+
+    #[test]
+    fn metadata_reads_scoped_and_unscoped_with_dependencies() {
+        let source = r#"/**
+ * @ntsx
+ * @with chalk
+ * @with @scope/pkg@^2.1.0
+ * @with chalk
+ * @node {26.15.0}
+ * @runtime {tsx}
+ */
+console.log('x')
+"#;
+        let meta = parse_metadata_string(source).unwrap();
+        assert_eq!(meta.dependencies, vec!["chalk@latest", "@scope/pkg@^2.1.0"]);
+        assert_eq!(meta.node.as_deref(), Some("26.15.0"));
+        assert_eq!(meta.runtime.as_deref(), Some("tsx"));
+    }
+
+    #[test]
+    fn metadata_accepts_duplicate_identical_node_and_runtime() {
+        let source = "/**\n * @ntsx\n * @node {26}\n * @node {26}\n * @runtime {node}\n * @runtime {node}\n */\n";
+        let meta = parse_metadata_string(source).unwrap();
+        assert_eq!(meta.node.as_deref(), Some("26"));
+        assert_eq!(meta.runtime.as_deref(), Some("node"));
+    }
+
+    #[test]
+    fn metadata_rejects_conflicting_node_and_runtime() {
+        let node = "/**\n * @ntsx\n * @node {26.15.0}\n * @node {26.14.0}\n */\n";
+        let err = parse_metadata_string(node).unwrap_err();
+        assert!(err.contains("duplicate @node"), "{err}");
+
+        let runtime = "/**\n * @ntsx\n * @runtime {node}\n * @runtime {tsx}\n */\n";
+        let err = parse_metadata_string(runtime).unwrap_err();
+        assert!(err.contains("duplicate @runtime"), "{err}");
+
+        let invalid = "/**\n * @ntsx\n * @runtime {bun}\n */\n";
+        let err = parse_metadata_string(invalid).unwrap_err();
+        assert!(err.contains("Invalid @runtime"), "{err}");
+    }
+
+    #[test]
+    fn metadata_rejects_an_empty_with_spec() {
+        let source = "/**\n * @ntsx\n * @with\n */\n";
+        let err = parse_metadata_string(source).unwrap_err();
+        assert!(err.contains("Invalid @with"), "{err}");
+    }
+
+    #[test]
+    fn metadata_stops_at_the_first_ntsx_block() {
+        let source = r#"/**
+ * @ntsx
+ * @with first
+ */
+/**
+ * @ntsx
+ * @with second
+ */
+"#;
+        let meta = parse_metadata_string(source).unwrap();
+        assert_eq!(meta.dependencies, vec!["first@latest"]);
+    }
+
+    #[test]
+    fn detects_utf16_encodings_and_accepts_utf8_bom() {
+        let dir = std::env::temp_dir().join(format!("ntsx-encoding-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let utf16le = dir.join("le.js");
+        fs::write(&utf16le, [0xFF, 0xFE, 0x00, 0x00]).unwrap();
+        assert_eq!(
+            detect_non_utf8_encoding(&utf16le).as_deref(),
+            Some("UTF-16 LE")
+        );
+
+        let utf16be = dir.join("be.js");
+        fs::write(&utf16be, [0xFE, 0xFF, 0x00, 0x00]).unwrap();
+        assert_eq!(
+            detect_non_utf8_encoding(&utf16be).as_deref(),
+            Some("UTF-16 BE")
+        );
+
+        let bom = dir.join("bom.js");
+        fs::write(&bom, [0xEF, 0xBB, 0xBF, b'{']).unwrap();
+        assert_eq!(detect_non_utf8_encoding(&bom), None);
+
+        let utf8 = dir.join("utf8.js");
+        fs::write(&utf8, b"console.log(1)").unwrap();
+        assert_eq!(detect_non_utf8_encoding(&utf8), None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_a_lockfile_next_to_the_script() {
+        let dir = std::env::temp_dir().join(format!("ntsx-lock-read-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("app.js");
+        fs::write(&script, "console.log(1)").unwrap();
+        let lock = dir.join("app.js.lock");
+        fs::write(
+            &lock,
+            r#"{
+              "version": 1,
+              "script": "app.js",
+              "runtime": { "name": "node", "version": "26.15.0" },
+              "dependencies": { "chalk": { "version": "5.3.0" } }
+            }"#,
+        )
+        .unwrap();
+
+        let parsed = read_lockfile(&script).unwrap();
+        assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.runtime.version, "26.15.0");
+        assert_eq!(parsed.dependencies["chalk"].version, "5.3.0");
+
+        fs::write(&lock, "not json").unwrap();
+        assert!(read_lockfile(&script).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn lockfile_does_not_invent_a_node_version_when_version_check_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("ntsx-lock-bad-node-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("app.js");
+        fs::write(&script, "console.log(1)").unwrap();
+        let node = dir.join("node");
+        fs::write(&node, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let result = generate_lockfile(script.to_str().unwrap(), &[], Some(&node)).await;
+        assert!(result.is_err());
+        assert!(!dir.join("app.js.lock").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -4,23 +4,245 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  installer:
+    name: TypeScript installer
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.15.0
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run build
+      - run: node dist/ntsx.js --help
+
+  # Rust implementation: unit tests + integration tests. The integration suite
+  # installs fake node/npm/npx/tsx shims and isolates HOME/USERPROFILE/APPDATA,
+  # so it needs no Node at all and runs natively on both operating systems.
+  rust:
+    name: Rust tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          version: 12.5.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - name: Formatting
+        working-directory: rust
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        working-directory: rust
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        working-directory: rust
+        run: cargo test
+
+  # Real end-to-end smoke test against every supported Node source. The smoke
+  # example (rust/examples/smoke.rs) exercises run/tool/lock/cache, `--with`,
+  # exit-code propagation and automatic Node resolution.
+  node-sources:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux system Node 26.15.0
+            os: ubuntu-latest
+            kind: linux-system
+            node_version: 26.15.0
+            run_cmd: ./rust/target/release/examples/smoke
+            setup: |
+              node --version
+              npm --version
+
+          - name: Linux system Node 27.0.0-alpha.0.3.0
+            os: ubuntu-latest
+            kind: linux-system
+            node_version: 27.0.0-alpha.0.3.0
+            run_cmd: ./rust/target/release/examples/smoke
+            setup: |
+              node --version
+              npm --version
+
+          - name: Linux n latest
+            os: ubuntu-latest
+            kind: linux-n
+            run_cmd: ./rust/target/release/examples/smoke
+            setup: |
+              sudo npm install -g n@latest
+              sudo n 26.15.0
+              node --version
+              npm --version
+              echo "$(dirname "$(command -v node)")" >> "$GITHUB_PATH"
+
+          - name: Linux nvm
+            os: ubuntu-latest
+            kind: linux-nvm
+            run_cmd: ./rust/target/release/examples/smoke
+            setup: |
+              export NVM_DIR="$HOME/.nvm"
+              curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+              . "$NVM_DIR/nvm.sh"
+              nvm install 26.15.0
+              nvm use 26.15.0
+              node --version
+              npm --version
+              echo "$(dirname "$(command -v node)")" >> "$GITHUB_PATH"
+
+          - name: Linux fnm
+            os: ubuntu-latest
+            kind: linux-fnm
+            run_cmd: ./rust/target/release/examples/smoke
+            setup: |
+              curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$HOME/.fnm" --skip-shell
+              export PATH="$HOME/.fnm:$PATH"
+              eval "$(fnm env --shell bash)"
+              fnm install 26.15.0
+              fnm use 26.15.0
+              node --version
+              npm --version
+              echo "$(dirname "$(command -v node)")" >> "$GITHUB_PATH"
+
+          - name: Windows system Node (Chocolatey)
+            os: windows-latest
+            kind: windows-choco
+            run_cmd: ./rust/target/release/examples/smoke.exe
+            setup_win: |
+              choco install nodejs-lts --version=26.15.0 -y --no-progress
+              $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+              node --version
+              npm --version
+              (Split-Path (Get-Command node).Source) | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
+
+          - name: Windows system Node (winget)
+            os: windows-latest
+            kind: windows-winget
+            run_cmd: ./rust/target/release/examples/smoke.exe
+            setup_win: |
+              winget install --id OpenJS.NodeJS.LTS -e --version 26.15.0 --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
+              $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+              node --version
+              npm --version
+              (Split-Path (Get-Command node).Source) | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
+
+          - name: Windows nvm
+            os: windows-latest
+            kind: windows-nvm
+            run_cmd: ./rust/target/release/examples/smoke.exe
+            setup_win: |
+              choco install nvm -y --no-progress
+              $nvmDir = Join-Path $env:LOCALAPPDATA 'Author Software\nvm'
+              $nvmExe = Join-Path $nvmDir 'nvm.exe'
+              if (!(Test-Path $nvmExe)) { throw "nvm.exe not found at $nvmExe" }
+              & $nvmExe version
+              & $nvmExe install 26.15.0
+              & $nvmExe use 26.15.0
+              $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+              $nodeDir = Join-Path $nvmDir '.nodejs'
+              if (!(Test-Path (Join-Path $nodeDir 'node.exe'))) { throw "nvm Node link not found at $nodeDir" }
+              $env:Path = "$nodeDir;$env:Path"
+              $nodeVersion = node --version
+              if ($nodeVersion -ne 'v26.15.0') { throw "Expected Node v26.15.0, got $nodeVersion" }
+              npm --version
+              $nodeDir | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
+
+          - name: Windows fnm
+            os: windows-latest
+            kind: windows-fnm
+            run_cmd: ./rust/target/release/examples/smoke.exe
+            setup_win: |
+              choco install fnm -y --no-progress
+              $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+              fnm env --shell powershell | Out-String | Invoke-Expression
+              fnm install 26.15.0
+              fnm use 26.15.0
+              node --version
+              npm --version
+              (Split-Path (Get-Command node).Source) | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
       - uses: actions/setup-node@v4
+        if: matrix.kind == 'linux-system'
         with:
-          node-version: ${{ matrix.node }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
-      - run: pnpm build && node dist/ntsx.js --version
+          node-version: ${{ matrix.node_version }}
+      - name: Build ntsx and the smoke harness
+        run: |
+          cargo build --release
+          cargo build --release --example smoke
+        working-directory: rust
+      - name: Install and select Node (${{ matrix.name }})
+        if: runner.os == 'Linux'
+        run: ${{ matrix.setup }}
+      - name: Install and select Node (${{ matrix.name }})
+        if: runner.os == 'Windows'
+        run: ${{ matrix.setup_win }}
+      - name: Smoke test (${{ matrix.name }})
+        env:
+          NTSX_SMOKE_AUTO: '1'
+        run: ${{ matrix.run_cmd }}
+
+  # Proven no-Node support: an empty xroot-distro container with no Node,
+  # no npm and no version manager. ntsx must download Node via `--node` and
+  # then run `run`, `tool`, `lock` and `cache` commands.
+  no-node-container:
+    name: No-Node container (xroot-distro)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - name: Build ntsx and the smoke harness
+        run: |
+          cargo build --release
+          cargo build --release --example smoke
+        working-directory: rust
+      - name: Install xroot-distro
+        run: curl -fsSL https://raw.githubusercontent.com/itskreisler/xroot-distro/main/install.sh | sudo sh -s -- --system
+      - name: Create an empty Ubuntu container
+        run: |
+          sudo xd install -n ntsx-no-node ubuntu
+          sudo xd login ntsx-no-node --user root -- /bin/sh -c '
+            if command -v node >/dev/null 2>&1; then
+              echo "unexpected node: $(node --version)" >&2; exit 1
+            fi
+            echo "node: absent (as expected)"
+          '
+      - name: Run run/tool/lock/cache with --node inside the container
+        run: |
+          sudo xd login ntsx-no-node --user root \
+            -e NTSX_BIN=/usr/bin/ntsx \
+            -e NTSX_SMOKE_NODE=26.15.0 \
+            -b "$PWD/rust/target/release/ntsx:/usr/bin/ntsx" \
+            -b "$PWD/rust/target/release/examples/smoke:/usr/bin/smoke" \
+            -w /root \
+            -- /bin/sh -c '
+              apt-get update
+              apt-get install -y --no-install-recommends curl ca-certificates tar gzip xz-utils libatomic1
+              smoke
+            '

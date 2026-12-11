@@ -1,238 +1,187 @@
 #!/usr/bin/env node
-import { createRequire } from 'node:module'
+
+import { spawnSync } from 'node:child_process'
+import { constants } from 'node:fs'
+import { access, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Command } from 'commander'
-import { z } from 'zod'
-import { run } from './run.js'
-import { CACHE_ROOT } from './config.js'
-import { cacheStats, cleanCache, cacheDir, pruneCache, fmtBytes } from './cache-cmd.js'
-import { generateLockfile } from './lockfile.js'
-import { parseScriptMetadata } from './metadata.js'
-import { runTool } from './tool.js'
 
-const require = createRequire(import.meta.url)
-const { version } = require('../package.json') as { version: string }
+const packageJson = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'),
+) as { version: string }
 
-/**
- * Accumulates repeatable CLI option flag values into an array.
- *
- * @param value - New option value.
- * @param previous - Previously accumulated option values.
- * @returns Concatenated option array.
- */
-function collect(value: string, previous: string[]): string[] {
-  return previous.concat([value])
+export function releaseAsset(platform: string, arch: string): string {
+  const platforms: Record<string, string> = {
+    linux: 'linux',
+    win32: 'windows',
+  }
+  const architectures: Record<string, string> = {
+    x64: 'x86_64',
+    arm64: 'aarch64',
+  }
+  const targetPlatform = platforms[platform]
+  const targetArch = architectures[arch]
+
+  if (!targetPlatform || !targetArch) {
+    throw new Error(`Unsupported platform or architecture: ${platform}/${arch}. Supported: Linux and Windows x64/arm64.`)
+  }
+
+  return `ntsx-${targetPlatform}-${targetArch}${platform === 'win32' ? '.exe' : ''}`
 }
 
-/**
- * Formats unknown error value into a readable user error message.
- *
- * @param err - Error instance or Zod validation error.
- * @returns Clean error message string without stack trace.
- */
-function cleanErrorMessage(err: unknown): string {
-  if (err instanceof z.ZodError) {
-    return err.issues
-      .map((issue) => {
-        const p = issue.path.join('.')
-        return p ? `${p}: ${issue.message}` : issue.message
-      })
-      .join('\n')
-  }
-  const msg = err instanceof Error ? err.message : String(err)
-  if (msg.includes('ERROR:')) {
-    return msg
-  }
-  return `ERROR: ${msg}`
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
+  return typeof error.code === 'string' ? error.code : undefined
 }
 
-/**
- * Wraps action handlers with error catching and formatted error output.
- * Sets `process.exitCode = 1` on failure.
- *
- * @param fn - Async action handler callback.
- */
-async function guard(fn: () => Promise<void>): Promise<void> {
+function userHome(): string {
+  return process.platform === 'win32'
+    ? process.env.USERPROFILE ?? os.homedir()
+    : os.homedir()
+}
+
+function localBinDirectory(): string {
+  return path.join(userHome(), '.local', 'bin')
+}
+
+async function configureLinuxPath(directory: string): Promise<void> {
+  if ((process.env.PATH ?? '').split(path.delimiter).includes(directory)) return
+
+  const profile = path.join(os.homedir(), '.profile')
+  let contents = ''
   try {
-    await fn()
-  } catch (err) {
-    process.stderr.write(`ntsx: ${cleanErrorMessage(err)}\n`)
-    process.exitCode = 1
+    contents = await readFile(profile, 'utf8')
+  } catch (error) {
+    if (errorCode(error) !== 'ENOENT') throw error
+  }
+
+  if (!contents.includes('.local/bin')) {
+    await writeFile(profile, `${contents}\n# Added by ntsx\nexport PATH="$HOME/.local/bin:$PATH"\n`)
+  }
+}
+
+function configureWindowsPath(directory: string): void {
+  const quote = (value: string): string => `'${value.replaceAll("'", "''")}'`
+  const script = [
+    `$bin = ${quote(directory)}`,
+    "$current = [Environment]::GetEnvironmentVariable('Path', 'User')",
+    "$parts = @($current -split ';' | Where-Object { $_ -ne '' })",
+    "$found = $parts | Where-Object { [String]::Equals($_.TrimEnd('\\'), $bin.TrimEnd('\\'), [StringComparison]::OrdinalIgnoreCase) }",
+    "if (-not $found) { [Environment]::SetEnvironmentVariable('Path', (@($parts) + $bin) -join ';', 'User') }",
+  ].join('; ')
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    stdio: 'inherit',
+  })
+
+  if (result.error || result.status !== 0) {
+    throw new Error(`Could not add ${directory} to the Windows user PATH: ${result.error?.message ?? 'PowerShell failed'}`)
+  }
+}
+
+async function installDirectory(localBin: boolean): Promise<string> {
+  if (process.platform === 'win32') {
+    const directory = localBinDirectory()
+    await mkdir(directory, { recursive: true })
+    configureWindowsPath(directory)
+    return directory
+  }
+
+  if (process.platform !== 'linux') {
+    throw new Error(`Unsupported operating system: ${process.platform}. Releases support Linux and Windows.`)
+  }
+
+  if (!localBin) {
+    try {
+      await access('/usr/bin', constants.W_OK)
+      return '/usr/bin'
+    } catch (error) {
+      if (!['EACCES', 'EPERM', 'EROFS'].includes(errorCode(error) ?? '')) throw error
+    }
+  }
+
+  const directory = localBinDirectory()
+  await mkdir(directory, { recursive: true })
+  await configureLinuxPath(directory)
+  return directory
+}
+
+async function downloadBinary(asset: string): Promise<Buffer> {
+  const tag = `v${packageJson.version}`
+  const url = `https://github.com/itskreisler/ntsx/releases/download/${tag}/${asset}`
+  const response = await fetch(url)
+  if (!response.ok) {
+    throw new Error(`Release download failed (${response.status} ${response.statusText}): ${url}`)
+  }
+
+  const contents = Buffer.from(await response.arrayBuffer())
+  if (contents.length === 0) throw new Error(`Release asset was empty: ${url}`)
+  return contents
+}
+
+async function replaceFile(source: string, destination: string): Promise<void> {
+  try {
+    await rename(source, destination)
+  } catch (error) {
+    if (process.platform !== 'win32' || !['EEXIST', 'EPERM'].includes(errorCode(error) ?? '')) throw error
+    await rm(destination, { force: true })
+    await rename(source, destination)
+  }
+}
+
+async function installBinary(localBin: boolean): Promise<void> {
+  const asset = releaseAsset(process.platform, process.arch)
+  const contents = await downloadBinary(asset)
+  const directory = await installDirectory(localBin)
+  const executable = path.join(directory, process.platform === 'win32' ? 'ntsx.exe' : 'ntsx')
+  const temporary = `${executable}.${process.pid}.tmp`
+
+  await writeFile(temporary, contents, { mode: 0o755 })
+  if (process.platform !== 'win32') await chmod(temporary, 0o755)
+  await replaceFile(temporary, executable)
+
+  console.log(`Installed ntsx ${packageJson.version} (${asset}) to ${executable}`)
+  if (process.platform === 'win32') {
+    console.log('Open a new terminal for the updated user PATH to take effect.')
+  } else if (directory === localBinDirectory()) {
+    console.log('Open a new terminal or reload ~/.profile to use ntsx.')
   }
 }
 
 const program = new Command()
-program.enablePositionalOptions()
-
 program
   .name('ntsx')
-  .description('Run Node/TS scripts with ephemeral dependencies (uv-style --with)')
-  .version(version)
-
-program
-  .command('run')
-  .description('Run a script or inline code with ephemeral dependencies')
-  .passThroughOptions()
-  .option('-w, --with <pkg>', 'ephemeral dependency (pkg, pkg@version, @scope/pkg@version). Repeatable', collect, [])
-  .option('-e, --eval <code>', 'evaluate inline code (like node -e)')
-  .option('--eval-runtime <tsx|node>', 'runtime for inline eval (default: tsx)', 'tsx')
-  .option('--tsx-args <flags>', 'flags forwarded to tsx before the script (.ts/tsx/eval runs). Repeatable', collect, [])
-  .option('--node-args <flags>', 'flags forwarded to node before the script (.js/.mjs runs). Repeatable', collect, [])
-  .option('--npm-args <flags>', 'flags forwarded to the ephemeral npm install. Repeatable', collect, [])
-  .option('-q, --quiet', 'suppress npm install output')
-  .option('-d, --debug', 'show internal steps (cache paths, commands, restore)')
-  .option('--node <version>', 'pin Node version')
-  .argument('[script]', 'script path (js, ts, mts, cts, tsx). Omit with --eval')
-  .argument('[scriptArgs...]', 'arguments passed to the script')
-  .action(
-    async (
-      script: string | undefined,
-      scriptArgs: string[],
-      options: {
-        with?: string[]
-        eval?: string
-        evalRuntime?: string
-        tsxArgs?: string[]
-        nodeArgs?: string[]
-        npmArgs?: string[]
-        node?: string
-        quiet?: boolean
-        debug?: boolean
-      }
-    ) => {
-      await guard(async () => {
-        const isEval = options.eval !== undefined
-        const effectiveScriptArgs = isEval && script ? [script, ...scriptArgs] : scriptArgs
-        const exitCode = await run({
-          withList: options.with ?? [],
-          script: isEval ? null : script ?? null,
-          evalCode: options.eval,
-          scriptArgs: effectiveScriptArgs,
-          quiet: options.quiet ?? false,
-          evalRuntime: options.evalRuntime as 'tsx' | 'node' | undefined,
-          tsxArgs: options.tsxArgs ?? [],
-          nodeArgs: options.nodeArgs ?? [],
-          npmArgs: options.npmArgs ?? [],
-          nodeVersion: options.node,
-          debug: options.debug ?? false,
-        })
-        if (exitCode !== 0) process.exitCode = exitCode
-      })
-    }
-  )
-
-// ----- command: cache -----
-const cacheCmd = program.command('cache').description('Manage the ntsx dependency cache')
-
-cacheCmd
-  .command('clean')
-  .description('Delete the entire ntsx cache')
-  .option('-f, --force', 'skip confirmation prompt')
-  .action(async (options: { force?: boolean }) => {
-    await guard(async () => {
-      const result = await cleanCache(options.force ?? false)
-      if (result.cleared) {
-        console.log(`Cache cleared (freed ${fmtBytes(result.sizeFreed)})`)
-      } else if (result.sizeFreed === 0) {
-        console.log('Cache does not exist or is empty')
-      } else {
-        console.log('Aborted')
-      }
-    })
-  })
-
-// ----- command: lock -----
-program
-  .command('lock')
-  .description('Generate a <script>.lock lockfile for a script and its dependencies')
-  .option('-w, --with <pkg>', 'ephemeral dependency specifier. Repeatable', collect, [])
-  .argument('<script>', 'script file path')
-  .action(async (script: string, options: { with?: string[] }) => {
-    await guard(async () => {
-      const meta = await parseScriptMetadata(script)
-      const withList = Array.from(new Set([...meta.dependencies, ...(options.with ?? [])]))
-      const lockPath = await generateLockfile(script, withList)
-      console.log(`Lockfile generated at ${lockPath}`)
-    })
-  })
-
-cacheCmd
-  .command('stats')
-  .description('Show cache size and workspace count')
-  .action(async () => {
-    await guard(async () => {
-      const s = await cacheStats()
-      if (!s.exists) {
-        console.log(`No cache at ${CACHE_ROOT}`)
-        return
-      }
-      console.log(`Cache: ${CACHE_ROOT}`)
-      console.log(`Workspaces: ${s.workspaceCount}`)
-      console.log(`Size: ${fmtBytes(s.sizeBytes)}`)
-    })
-  })
-
-cacheCmd
-  .command('dir')
-  .description('Print the absolute path to the cache directory')
-  .action(() => {
-    console.log(cacheDir())
-  })
-
-cacheCmd
-  .command('prune')
-  .description('Prune unused cache items')
-  .action(async () => {
-    await guard(async () => {
-      const res = await pruneCache()
-      if (res.cleared) {
-        console.log('Cache pruned')
-      } else {
-        console.log('Cache does not exist or nothing to prune')
-      }
-    })
-  })
-
-// ----- command: tool -----
-const toolCmd = program.command('tool').description('Run ephemeral developer tools').passThroughOptions()
-
-toolCmd
-  .command('run')
-  .description('Run a developer tool ephemerally')
-  .passThroughOptions()
-  .option('--node <version>', 'pin Node version')
-  .argument('<tool>', 'tool package name (e.g., prettier, rimraf)')
-  .argument('[toolArgs...]', 'arguments forwarded to the tool')
-  .action(async (tool: string, toolArgs: string[], options: { node?: string }) => {
-    await guard(async () => {
-      const exitCode = await runTool({ tool, args: toolArgs, nodeVersion: options.node, quiet: true })
-      if (exitCode !== 0) process.exitCode = exitCode
-    })
-  })
-
-// Default tool execution shortcut (ntsx tool <tool> [args...])
-toolCmd
-  .option('--node <version>', 'pin Node version')
-  .argument('[tool]', 'tool package name')
-  .argument('[toolArgs...]', 'arguments forwarded to the tool')
-  .passThroughOptions()
-  .action(async (tool: string | undefined, toolArgs: string[], options: { node?: string }) => {
-    if (!tool) return
-    await guard(async () => {
-      const exitCode = await runTool({ tool, args: toolArgs, nodeVersion: options.node, quiet: true })
-      if (exitCode !== 0) process.exitCode = exitCode
-    })
-  })
-
-program.addHelpText(
-  'after',
-  `
+  .description('Install the ntsx native binary validated by GitHub Actions')
+  .version(packageJson.version)
+  .option('--install', 'download and install the matching ntsx release binary')
+  .option('--local-bin', 'install under ~/.local/bin on Linux; Windows always uses the user-local bin directory')
+  .addHelpText(
+    'after',
+    `
 Examples:
-  ntsx run --with axios --with jsdom script.ts
-  ntsx run --with chalk@^4 script.js arg1
-  ntsx run -e "import { JSDOM } from 'jsdom'; console.log(typeof JSDOM)"
+  npx -y @kreisler/ntsx --install
+  npx -y @kreisler/ntsx --install --local-bin
+`,
+  )
+  .parse(process.argv)
 
-Dependencies are installed to ~/.cache/ntsx and linked via a node_modules symlink.
-`
-)
+const options = program.opts<{ install?: boolean; localBin?: boolean }>()
 
-program.parse(process.argv)
+if (options.localBin && !options.install) {
+  program.error('--local-bin requires --install')
+}
+
+if (options.install) {
+  try {
+    await installBinary(options.localBin ?? false)
+  } catch (error) {
+    console.error(`ntsx installer: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 1
+  }
+} else if (process.argv.length <= 2) {
+  program.help()
+} else {
+  program.error('Use --install to download and install the native ntsx binary.')
+}
