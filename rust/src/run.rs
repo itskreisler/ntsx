@@ -765,6 +765,31 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn batch_commands_support_paths_with_spaces() {
+        let dir =
+            std::env::temp_dir().join(format!("ntsx batch command test {}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("echo args.cmd");
+        fs::write(&script, "@echo off\r\necho %~1\r\n").unwrap();
+
+        let output = std_command(&script).arg("sync-ok").output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "sync-ok");
+
+        let output = async_command(&script)
+            .arg("async-ok")
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "async-ok");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn detects_typescript_extensions() {
         for path in ["a.ts", "a.mts", "a.cts", "a.tsx", "/tmp/a.ts"] {
