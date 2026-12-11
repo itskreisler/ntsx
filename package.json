@@ -1,6 +1,6 @@
 {
   "name": "@kreisler/ntsx",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Install the ntsx native binary for your platform",
   "type": "module",
   "license": "MIT",
