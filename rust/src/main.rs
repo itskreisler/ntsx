@@ -39,7 +39,6 @@ async fn main() -> ExitCode {
                 script: effective_script,
                 eval_code: args.eval,
                 script_args: effective_script_args,
-                quiet: args.quiet,
                 eval_runtime: args.eval_runtime,
                 tsx_args: args.tsx_args,
                 node_args: args.node_args,
@@ -68,14 +67,14 @@ async fn main() -> ExitCode {
                 }
             };
             let effective_node = args.node.or(meta.node);
-            let node_bin =
-                match node_version::resolve_node_binary(effective_node.as_deref(), true).await {
-                    Ok(bin) => bin,
-                    Err(err) => {
-                        eprintln!("ntsx: ERROR: {err}");
-                        return ExitCode::from(1);
-                    }
-                };
+            let node_bin = match node_version::resolve_node_binary(effective_node.as_deref()).await
+            {
+                Ok(bin) => bin,
+                Err(err) => {
+                    eprintln!("ntsx: ERROR: {err}");
+                    return ExitCode::from(1);
+                }
+            };
             if let Some(parent) = node_bin.parent() {
                 let path_env = std::env::var("PATH").unwrap_or_default();
                 let path_sep = if cfg!(windows) { ";" } else { ":" };
@@ -108,14 +107,14 @@ async fn main() -> ExitCode {
                 }
             };
 
-            let node_bin =
-                match node_version::resolve_node_binary(requested_node.as_deref(), true).await {
-                    Ok(bin) => bin,
-                    Err(err) => {
-                        eprintln!("ntsx: {err}");
-                        return ExitCode::from(1);
-                    }
-                };
+            let node_bin = match node_version::resolve_node_binary(requested_node.as_deref()).await
+            {
+                Ok(bin) => bin,
+                Err(err) => {
+                    eprintln!("ntsx: {err}");
+                    return ExitCode::from(1);
+                }
+            };
 
             if let Some(parent) = node_bin.parent() {
                 if let Ok(path_env) = std::env::var("PATH") {
@@ -130,7 +129,6 @@ async fn main() -> ExitCode {
             let stash = match cache::prepare_cache(
                 std::slice::from_ref(&tool_name),
                 &target_dir,
-                true,
                 &[],
                 false,
             )

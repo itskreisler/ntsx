@@ -42,6 +42,18 @@ fn run_without_node_or_a_manager_downloads_node_automatically() {
 
 #[cfg(unix)]
 #[test]
+fn node_download_uses_curl_progress() {
+    let mut case = Case::new("node-download-progress");
+    let args_path = case.dir.path.join("curl-args");
+    case.env("NTSX_CURL_ARGV_FILE", &args_path);
+    case.install_fake_download("26.15.0");
+    assert_success(&run_node_runtime(&case, &["--node", "26.15.0"]));
+    let args = fs::read_to_string(args_path).unwrap();
+    assert!(args.lines().any(|arg| arg == "--progress-bar"), "{args}");
+}
+
+#[cfg(unix)]
+#[test]
 fn an_auto_downloaded_node_is_reused_without_the_download_tools() {
     let mut case = Case::new("node-autodownload-reuse");
     case.env("NTSX_DEFAULT_NODE", "26.15.0");

@@ -710,10 +710,7 @@ fn extract_archive(archive: &Path, plat: &str) -> Result<(), Box<dyn std::error:
     }
 }
 
-pub async fn download_node_release(
-    requested: &str,
-    quiet: bool,
-) -> Result<PathBuf, Box<dyn std::error::Error>> {
+pub async fn download_node_release(requested: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let version_no_v = resolve_dist_version(requested);
     let clean = version_no_v.trim_start_matches('v').to_string();
     let full_version = format!("v{clean}");
@@ -737,18 +734,17 @@ pub async fn download_node_release(
         let _ = fs::remove_file(&archive_path);
     }
 
-    if !quiet {
-        eprintln!(
-            "ntsx: downloading Node.js {full_version} ({}-{})...",
-            plat,
-            get_dist_arch()
-        );
-    }
+    eprintln!(
+        "ntsx: downloading Node.js {full_version} ({}-{})...",
+        plat,
+        get_dist_arch()
+    );
 
     let curl = Command::new("curl")
         .args([
-            "-sSL",
-            "-f",
+            "-fL",
+            "--show-error",
+            "--progress-bar",
             "--connect-timeout",
             "15",
             "--max-time",
@@ -764,7 +760,8 @@ pub async fn download_node_release(
         Ok(status) => status.success(),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             let wget = Command::new("wget")
-                .args(["-q", "-O"])
+                .arg("--show-progress")
+                .arg("-O")
                 .arg(&archive_path)
                 .arg(&archive_url)
                 .status();
@@ -781,6 +778,7 @@ pub async fn download_node_release(
         return Err(format!("Failed to download {archive_url}").into());
     }
 
+    eprintln!("ntsx: extracting Node.js {full_version}...");
     let extract_result = extract_archive(&archive_path, plat);
     let _ = fs::remove_file(&archive_path);
     extract_result?;
@@ -823,7 +821,6 @@ fn default_node_request() -> String {
 
 pub async fn resolve_node_binary(
     version: Option<&str>,
-    quiet: bool,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let requested = version.map(str::trim).filter(|v| !v.is_empty());
 
@@ -838,12 +835,12 @@ pub async fn resolve_node_binary(
             return Ok(managed);
         }
         let fallback = default_node_request();
-        return download_node_release(&fallback, quiet).await;
+        return download_node_release(&fallback).await;
     }
 
     let requested = requested.unwrap();
     if is_latest_request(requested) || is_lts_request(requested) {
-        return download_node_release(requested, quiet).await;
+        return download_node_release(requested).await;
     }
 
     if let Some(cached) = get_cached_node_binary(requested).await {
@@ -855,7 +852,7 @@ pub async fn resolve_node_binary(
         return Ok(cached);
     }
 
-    download_node_release(&resolved, quiet).await
+    download_node_release(&resolved).await
 }
 
 #[cfg(test)]
