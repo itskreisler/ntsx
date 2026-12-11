@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.draft.outputs.release_id }}
+      already_published: ${{ steps.draft.outputs.already_published }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +39,12 @@ jobs:
               throw new Error(`Release tag ${tag} must match package version ${expectedTag}`);
             }
             const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo });
+            const publishedRelease = releases.find((r) => !r.draft && r.tag_name === tag);
+            if (publishedRelease) {
+              core.info(`Release ${tag} is already published; skipping release jobs.`);
+              core.setOutput('already_published', 'true');
+              return;
+            }
             let release = releases.find((r) => r.draft && r.tag_name === tag);
             if (!release) {
               ({ data: release } = await github.rest.repos.createRelease({
@@ -70,6 +77,7 @@ jobs:
   build:
     name: Build (${{ matrix.name }})
     needs: create-release
+    if: needs.create-release.outputs.already_published != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +162,7 @@ jobs:
   publish-release:
     name: Publish release
     needs: [create-release, build]
+    if: needs.create-release.outputs.already_published != 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Publish the draft release
