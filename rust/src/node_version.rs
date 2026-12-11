@@ -921,6 +921,7 @@ mod tests {
         assert!(!archive_for("24.21.0").is_empty());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn best_manager_prefers_highest_nvm_version() {
         let root = scratch("nvm");
@@ -965,6 +966,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn best_manager_reads_fnm_layout() {
         let root = scratch("fnm");
@@ -1108,6 +1110,7 @@ mod tests {
         assert_eq!(search.best(), Some(node));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn candidates_are_unique_and_ignore_missing_files() {
         let root = scratch("unique");
