@@ -220,8 +220,11 @@ ntsx run --tsx-args "--tsconfig=tsconfig.custom.json --env-file=.env" \
 # Forward npm install options when adding dependencies
 ntsx run --with chalk --npm-args "--no-fund --no-audit" -q -e "console.log('ready')"
 
-# Pin a Node version, or use the system Node
+# Pin a Node version, select a major or alias, or use the system Node
 ntsx run --node 26.15.0 app.js
+ntsx run --node 26 app.js
+ntsx run --node latest app.js
+ntsx run --node lts app.js
 ntsx run --node system --eval-runtime node -e "console.log(process.version)"
 
 # Script arguments follow the script; inline-eval arguments follow `--`
@@ -239,8 +242,8 @@ ntsx lock --node 26.15.0 --with chalk -w zod app.js
 # Lockfile generated at app.js.lock
 ```
 
-Script metadata can provide dependencies and a Node version; a command-line `--node` value
-overrides the metadata value.
+Script metadata can provide dependencies, a Node version, and an inline runtime in a JSDoc block
+marked with `@ntsx`. A command-line `--node` value overrides the metadata value.
 
 ### `ntsx tool`
 
@@ -275,18 +278,18 @@ ntsx cache prune
 
 ## Script Metadata
 
-Scripts can declare dependencies and Node version requirements directly in an inline header:
+Scripts can declare dependencies, a Node version, and a runtime in a JSDoc header marked with
+`@ntsx`:
 
 ```typescript
-// /// ntsx
-// dependencies = [
-//   "axios",
-//   "chalk"
-// ]
-// node = "26.15.0"
-// ///
+/**
+ * @ntsx
+ * @with chalk
+ * @node {26.15.0}
+ * @runtime {tsx}
+ */
 
-import chalk from 'chalk'
+import chalk from 'chalk';
 import axios from 'axios'
 ```
 

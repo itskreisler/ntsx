@@ -173,34 +173,124 @@ ntsx cache prune            # limpia elementos huérfanos del caché
       node_modules/
 ```
 
-## Opciones
+## Comandos y opciones
 
-| Flag | Descripción |
-|------|-------------|
-| `-w, --with <pkg>` | Dep efímera (`pkg`, `pkg@version`, `@scope/pkg@version`). Repetible |
-| `-e, --eval <code>` | Código inline (como `node -e` / `tsx -e`) |
-| `--eval-runtime <tsx\|node>` | Runner del eval (default: `tsx`) |
-| `--tsx-args <flags>` | Flags para `tsx` antes del script (`.ts`/eval). Repetible |
-| `--node-args <flags>` | Flags para `node` antes del script (`.js`/`.mjs`). Repetible |
-| `--npm-args <flags>` | Flags para el `npm install` del caché. Repetible |
-| `-q, --quiet` | Silencia la salida de `npm install` |
-| `-d, --debug` | Traza el flujo: rutas del caché, comandos, symlink, restore |
-| `--node <version>` | Pin de Node (descarga la versión en `~/.cache/ntsx/node/`) |
+Usa `ntsx --help` para ver los comandos, `ntsx <comando> --help` para sus opciones y
+`ntsx --version` (o `ntsx -V`) para consultar la versión instalada.
 
-## Script Metadata
+### `ntsx run`
 
-Los scripts pueden declarar sus dependencias y versión de Node directamente en un encabezado:
+Ejecuta un script o código inline. Los archivos TypeScript usan `tsx`; los archivos JavaScript
+usan Node.
+
+| Opción | Descripción |
+|--------|-------------|
+| `-w, --with <pkg>` | Agrega una dependencia efímera; se puede repetir |
+| `-e, --eval <code>` | Ejecuta código inline en vez de un archivo |
+| `--eval-runtime <tsx\|node>` | Runtime para el código inline; por defecto `tsx` |
+| `--tsx-args <flags>` | Pasa flags a `tsx`; se puede repetir |
+| `--node-args <flags>` | Pasa flags a Node; se puede repetir |
+| `--npm-args <flags>` | Pasa flags a `npm install`; se puede repetir |
+| `-q, --quiet` | Oculta la salida de `npm install` |
+| `-d, --debug` | Muestra los pasos internos |
+| `--node <version>` | Selecciona versión exacta, major o `system`, `latest` o `lts` |
+| `<script> [args...]` | Ejecuta el script y le pasa sus argumentos |
+| `-- [args...]` | Separa los argumentos del eval inline de las opciones del runner |
+
+```bash
+# Dependencias repetibles con las formas larga y corta
+ntsx run --with chalk -w zod -e "import c from 'chalk'; console.log(c.green('hola'))"
+
+# Eval con alias largo; tsx es el runtime predeterminado
+ntsx run --eval "console.log('hola')"
+ntsx run --eval-runtime tsx -e "const x: number = 1; console.log(x)"
+
+# Usar Node nativo y pasarle flags
+ntsx run --eval-runtime node --node-args "--trace-warnings --no-warnings" \
+  -e "console.log(process.version)"
+
+# Pasar opciones a tsx (por ejemplo, cargar un tsconfig o un archivo .env)
+ntsx run --tsx-args "--tsconfig=tsconfig.custom.json --env-file=.env" -e "console.log('listo')"
+
+# Pasar opciones de instalación a npm; -q y --quiet suprimen su salida
+ntsx run --with chalk --npm-args "--no-fund --no-audit" --quiet \
+  -e "console.log('listo')"
+ntsx run --with chalk -q -e "console.log('listo')"
+
+# Seleccionar Node por versión exacta, major, alias o instalación del sistema
+ntsx run --node 26.15.0 app.js
+ntsx run --node 26 app.js
+ntsx run --node latest app.js
+ntsx run --node lts app.js
+ntsx run --node system --eval-runtime node -e "console.log(process.version)"
+
+# Los argumentos después del script se pasan al script; para eval, usa --
+ntsx run app.ts --name=Kreisler -h
+ntsx run -e "console.log(process.argv)" -- --name=Kreisler -h
+ntsx run --debug -e "console.log('depuración activa')"
+```
+
+### `ntsx lock`
+
+Genera `<script>.lock` junto al script. `--with`/`-w` se puede repetir para registrar
+dependencias; `--node` fija la versión de Node registrada en el lockfile.
+
+```bash
+ntsx lock --node 26.15.0 --with chalk -w zod app.js
+# Lockfile generated at app.js.lock
+```
+
+También se pueden leer dependencias y versión de Node desde los metadatos del script. La opción
+`--node` de la línea de comandos tiene prioridad.
+
+### `ntsx tool`
+
+Ejecuta el binario de un paquete npm sin agregarlo al proyecto. Puedes usar `tool run` o la forma
+posicional anterior; los argumentos después del nombre de la herramienta (incluidos `-h` y otras
+opciones) se pasan a su ejecutable.
+
+```bash
+ntsx tool run prettier --write src/index.ts
+ntsx tool prettier --write src/index.ts
+
+# --node se puede indicar antes de la forma posicional o después de tool run
+ntsx tool --node 26.15.0 prettier --write src/index.ts
+ntsx tool run --node 26.15.0 prettier --write src/index.ts
+```
+
+### `ntsx cache`
+
+| Comando | Descripción |
+|---------|-------------|
+| `ntsx cache dir` | Imprime la ruta absoluta del caché |
+| `ntsx cache stats` | Muestra el número de workspaces y el tamaño |
+| `ntsx cache clean` | Pide confirmación antes de borrar el caché |
+| `ntsx cache clean --force` o `-f` | Borra el caché sin confirmación |
+| `ntsx cache prune` | Elimina elementos incompletos o vacíos del caché |
+
+```bash
+ntsx cache dir
+ntsx cache stats
+ntsx cache clean
+ntsx cache clean --force
+ntsx cache clean -f
+ntsx cache prune
+```
+
+## Metadatos del script
+
+Los scripts pueden declarar dependencias, versión de Node y runtime en un bloque JSDoc marcado con
+`@ntsx`:
 
 ```typescript
-// /// ntsx
-// dependencies = [
-//   "axios",
-//   "chalk"
-// ]
-// node = "26.15.0"
-// ///
+/**
+ * @ntsx
+ * @with chalk
+ * @node {26.15.0}
+ * @runtime {tsx}
+ */
 
-import chalk from 'chalk'
+import chalk from 'chalk';
 import axios from 'axios'
 ```
 
@@ -236,87 +326,6 @@ El paquete npm es solo un instalador TypeScript. Detecta la plataforma, descarga
 - Suite Rust: `cargo test --manifest-path rust/Cargo.toml`
 
 ---
-
-## Referencia de flags
-
-Sí, todos los flags funcionan correctamente. La descripción del comando es correcta:
-
-```cmd
-:: Windows CMD
-(set "USER_ID=67") && ntsx run [run flags] ./file.ts -- [flags & arguments for file.ts]
-```
-
-```powershell
-# Windows PowerShell
-$env:USER_ID="67"; ntsx run [run flags] ./file.ts -- [flags & arguments for file.ts]
-```
-
-### Flags disponibles para `ntsx run`:
-
-| Flag | Descripción | Estado | Dependencias |
-|------|-------------|--------|--------------|
-| `-w, --with <pkg>` | Dependencia efímera (repetible) | ✅ | Necesita `-e` o `<script>` |
-| `-e, --eval <code>` | Evaluar código inline | ✅ | Independiente |
-| `--eval-runtime <tsx\|node>` | Runtime para eval (default: tsx) | ✅ | Requiere `-e` |
-| `--tsx-args <args>` | Flags para tsx (repetible) | ✅ | Requiere `-e` o script `.ts` |
-| `--node-args <args>` | Flags para node (repetible) | ✅ | Requiere script `.js`/`.mjs` |
-| `--npm-args <args>` | Flags para npm (repetible) | ✅ | Requiere `--with` |
-| `-q, --quiet` | Suprimir output de npm install | ✅ | Requiere `--with` |
-| `-d, --debug` | Mostrar pasos internos | ✅ | Independiente |
-| `--node <version>` | Fijar versión de Node.js | ✅ | Independiente |
-| `<script>` | Ruta al script | ✅ | Independiente |
-| `-- <args>` | Argumentos para el script | ✅ | Requiere `-e` o `<script>` |
-
-### Pruebas de independencia:
-
-**Flags independientes** (funcionan sin otros flags):
-- `-e, --eval <code>` → `ntsx run -e "console.log('hola')"` ✅
-- `-d, --debug` → `ntsx run -d -e "console.log('hola')"` ✅
-- `--node <version>` → `ntsx run --node 26.15.0 -e "console.log(process.version)"` ✅
-- `<script>` → `ntsx run script.ts` ✅
-
-**Flags que requieren otros flags:**
-- `--eval-runtime` → Solo tiene sentido con `-e`
-- `--tsx-args` → Solo aplica a scripts `.ts` o `-e` (tsx)
-- `--node-args` → Solo aplica a scripts `.js`/`.mjs` (node)
-- `--npm-args` → Solo aplica cuando hay `--with` (npm install)
-- `-q, --quiet` → Solo afecta output de `--with` (npm install)
-- `-- <args>` → Solo pasa argumentos si hay script o eval
-
-### Ejemplos de uso combinado:
-
-```bash
-# --with + -e
-ntsx run --with chalk -e "import c from 'chalk'; console.log(c.green('hola'))"
-
-# --with + <script>
-ntsx run --with chalk script.ts
-
-# --eval-runtime + -e
-ntsx run --eval-runtime node -e "console.log('hola')"
-
-# --tsx-args + -e
-ntsx run --tsx-args --version -e "console.log('hola')"
-
-# --node-args + script.js
-ntsx run --node-args --version script.js
-
-# --npm-args + --with
-ntsx run --npm-args --loglevel=error --with chalk -e "..."
-
-# --quiet + --with
-ntsx run -q --with chalk -e "..."
-
-# --node + -e
-ntsx run --node 26.15.0 -e "console.log(process.version)"
-
-# -- + script
-ntsx run script.ts -- --name test --value 123
-```
-
-### Pruebas
-
-Desde la raíz del repositorio, ejecuta `cargo test --manifest-path rust/Cargo.toml`.
 
 ---
 
