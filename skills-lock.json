@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "ntsx": {
+      "commit": "50b1ffb7405aae6f14bb2a37aa1b7230273a2a24",
+      "computedHash": "a05704842e46845712f641e2517ae24d43b1a11a1379cfba3c6619aa1bee5703",
+      "skillPath": "skills/ntsx/SKILL.md",
+      "source": "itskreisler/ntsx",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
