@@ -14,7 +14,6 @@ pub struct RunOptions {
     pub script: Option<String>,
     pub eval_code: Option<String>,
     pub script_args: Vec<String>,
-    pub quiet: bool,
     pub eval_runtime: String,
     pub tsx_args: Vec<String>,
     pub node_args: Vec<String>,
@@ -273,7 +272,7 @@ pub async fn generate_lockfile(
     let mut dependencies = BTreeMap::new();
 
     if !combined_specs.is_empty() {
-        let stash = prepare_cache(&combined_specs, &target_dir, true, &[], false).await?;
+        let stash = prepare_cache(&combined_specs, &target_dir, &[], false).await?;
 
         for spec in &combined_specs {
             let (pkg_name, _) = parse_spec(spec);
@@ -544,7 +543,7 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
         }
     }
 
-    let node_bin = resolve_node_binary(effective_node_version.as_deref(), opts.quiet).await?;
+    let node_bin = resolve_node_binary(effective_node_version.as_deref()).await?;
     let actual_node_bin = if node_bin.as_os_str() == "node" {
         which("node").unwrap_or(node_bin)
     } else {
@@ -573,7 +572,6 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
         let s = prepare_cache(
             &effective_with_list,
             &target_dir,
-            opts.quiet,
             &opts.npm_args,
             opts.debug,
         )

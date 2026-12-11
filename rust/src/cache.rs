@@ -321,7 +321,6 @@ pub fn parse_spec(spec: &str) -> (String, String) {
 pub async fn prepare_cache(
     with_list: &[String],
     target_dir: &Path,
-    quiet: bool,
     npm_args: &[String],
     _debug: bool,
 ) -> Result<NodeModulesStash, Box<dyn std::error::Error>> {
@@ -372,41 +371,18 @@ pub async fn prepare_cache(
                 npm_cmd.arg(extra);
             }
 
-            if quiet {
-                npm_cmd
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
-            }
-
-            let output = match npm_cmd.output() {
-                Ok(out) => out,
-                Err(e) => {
-                    if e.kind() == std::io::ErrorKind::NotFound {
-                        return Err("Node.js is not installed or not found on PATH. Recommendation: run with '--node 26.15.0' to download the latest LTS version automatically.".into());
-                    }
-                    return Err(format!("Failed to execute npm: {e}").into());
+            let status = npm_cmd.status().map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    "Node.js is not installed or not found on PATH. Recommendation: run with '--node 26.15.0' to download the latest LTS version automatically.".to_string()
+                } else {
+                    format!("Failed to execute npm: {e}")
                 }
-            };
-            if !output.status.success() {
-                let stderr_str = String::from_utf8_lossy(&output.stderr);
-                let detail = stderr_str
-                    .trim()
-                    .lines()
-                    .take(8)
-                    .collect::<Vec<_>>()
-                    .join("\n");
+            })?;
+            if !status.success() {
                 return Err(format!(
-                    "npm install failed: Invalid package spec (expected pkg, pkg@version, @scope/pkg, or @scope/pkg@version)\n\n{detail}"
+                    "npm install failed: Invalid package spec (expected pkg, pkg@version, @scope/pkg, or @scope/pkg@version)"
                 )
                 .into());
-            }
-
-            if !quiet {
-                // npm output is captured for error reporting above, so replay it
-                // when the user asked for verbose output.
-                use std::io::Write as _;
-                let _ = std::io::stdout().write_all(&output.stdout);
-                let _ = std::io::stderr().write_all(&output.stderr);
             }
 
             fs::write(&marker, b"ok\n")?;

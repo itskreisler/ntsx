@@ -194,11 +194,12 @@ Run a script or inline code. TypeScript files use `tsx`; JavaScript files use No
 | `--tsx-args <flags>` | Forward flags to `tsx`; repeatable |
 | `--node-args <flags>` | Forward flags to Node; repeatable |
 | `--npm-args <flags>` | Forward flags to `npm install`; repeatable |
-| `-q, --quiet` | Hide `npm install` output |
 | `-d, --debug` | Print internal execution details |
 | `--node <version>` | Select Node: an exact version, major version, or `system`, `latest`, or `lts` |
 | `<script> [args...]` | Run a script and pass it arguments |
 | `-- [args...]` | Separate inline-eval arguments from runner options |
+
+Node downloads show real `curl` or `wget` transfer progress, and dependency installs retain npm's own progress output.
 
 ```bash
 # Add multiple dependencies and run inline TypeScript
@@ -213,12 +214,12 @@ ntsx run --eval-runtime node --node-args "--trace-warnings" -e "console.log(proc
 # Print the runner's internal steps while running
 ntsx run --debug -e "console.log('debug enabled')"
 
-# Forward flags to tsx and suppress dependency-install output
+# Forward flags to tsx
 ntsx run --tsx-args "--tsconfig=tsconfig.custom.json --env-file=.env" \
-  --with chalk --quiet app.ts
+  --with chalk app.ts
 
 # Forward npm install options when adding dependencies
-ntsx run --with chalk --npm-args "--no-fund --no-audit" -q -e "console.log('ready')"
+ntsx run --with chalk --npm-args "--no-fund --no-audit" -e "console.log('ready')"
 
 # Pin a Node version, select a major or alias, or use the system Node
 ntsx run --node 26.15.0 app.js

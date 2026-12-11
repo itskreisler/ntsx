@@ -191,11 +191,12 @@ usan Node.
 | `--tsx-args <flags>` | Pasa flags a `tsx`; se puede repetir |
 | `--node-args <flags>` | Pasa flags a Node; se puede repetir |
 | `--npm-args <flags>` | Pasa flags a `npm install`; se puede repetir |
-| `-q, --quiet` | Oculta la salida de `npm install` |
 | `-d, --debug` | Muestra los pasos internos |
 | `--node <version>` | Selecciona versión exacta, major o `system`, `latest` o `lts` |
 | `<script> [args...]` | Ejecuta el script y le pasa sus argumentos |
 | `-- [args...]` | Separa los argumentos del eval inline de las opciones del runner |
+
+Las descargas de Node muestran el progreso real de `curl` o `wget`; la instalación de dependencias conserva la salida de progreso propia de npm.
 
 ```bash
 # Dependencias repetibles con las formas larga y corta
@@ -212,10 +213,8 @@ ntsx run --eval-runtime node --node-args "--trace-warnings --no-warnings" \
 # Pasar opciones a tsx (por ejemplo, cargar un tsconfig o un archivo .env)
 ntsx run --tsx-args "--tsconfig=tsconfig.custom.json --env-file=.env" -e "console.log('listo')"
 
-# Pasar opciones de instalación a npm; -q y --quiet suprimen su salida
-ntsx run --with chalk --npm-args "--no-fund --no-audit" --quiet \
-  -e "console.log('listo')"
-ntsx run --with chalk -q -e "console.log('listo')"
+# Pasar opciones de instalación a npm
+ntsx run --with chalk --npm-args "--no-fund --no-audit" -e "console.log('listo')"
 
 # Seleccionar Node por versión exacta, major, alias o instalación del sistema
 ntsx run --node 26.15.0 app.js

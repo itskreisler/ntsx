@@ -48,12 +48,19 @@ fn run_help_lists_every_run_flag() {
         "--tsx-args",
         "--node-args",
         "--npm-args",
-        "--quiet",
         "--debug",
         "--node",
     ] {
         assert_stdout_contains(&out, flag);
     }
+}
+
+#[test]
+fn run_rejects_removed_quiet_flag() {
+    let case = Case::new("removed-quiet-flag");
+    let out = case.run(&["run", "--quiet", "-e", "1"]);
+    assert_failure(&out);
+    assert_stderr_contains(&out, "--quiet");
 }
 
 #[test]

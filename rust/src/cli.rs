@@ -111,10 +111,6 @@ pub struct RunArgs {
     #[arg(long = "npm-args", allow_hyphen_values = true)]
     pub npm_args: Vec<String>,
 
-    /// Suppress npm install output.
-    #[arg(short = 'q', long)]
-    pub quiet: bool,
-
     /// Show internal steps.
     #[arg(short = 'd', long)]
     pub debug: bool,

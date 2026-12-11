@@ -432,7 +432,7 @@ impl Case {
         write_exe(&self.dir.path, "download-node", &node_unix, "");
         write_exe(&self.dir.path, "download-npx", &npx_unix, "");
 
-        let curl = "out=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n  prev=\"$a\"\ndone\n[ -n \"$out\" ] && printf 'fake archive\\n' > \"$out\"\nexit 0\n";
+        let curl = "out=\"\"\nprev=\"\"\nif [ -n \"$NTSX_CURL_ARGV_FILE\" ]; then printf '%s\\n' \"$@\" > \"$NTSX_CURL_ARGV_FILE\"; fi\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n  prev=\"$a\"\ndone\n[ -n \"$out\" ] && printf 'fake archive\\n' > \"$out\"\nexit 0\n";
         let tar = format!(
             "dest=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-C\" ]; then dest=\"$a\"; fi\n  prev=\"$a\"\ndone\nmkdir -p \"$dest/{archive_dir}/bin\"\ncp \"{}\" \"$dest/{archive_dir}/bin/node\"\ncp \"{}\" \"$dest/{archive_dir}/bin/npx\"\nchmod +x \"$dest/{archive_dir}/bin/node\" \"$dest/{archive_dir}/bin/npx\"\nexit 0\n",
             node_source.display(),

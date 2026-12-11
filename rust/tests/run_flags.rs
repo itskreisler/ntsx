@@ -184,29 +184,13 @@ fn run_npm_args_are_split_and_forwarded() {
 }
 
 #[test]
-fn run_quiet_hides_npm_output() {
-    let mut case = Case::new("run-quiet");
+fn run_npm_output_is_streamed() {
+    let mut case = Case::new("run-npm-output");
     case.toolchain();
     case.npm_packages(&["chalk"]);
-    let loud = case.run(&["run", "--with", "chalk", "-e", "1"]);
-    assert_success(&loud);
-    assert_stdout_contains(&loud, "fake npm install");
-
-    let short = case.run(&["run", "--with", "chalk", "-q", "-e", "1"]);
-    assert_success(&short);
-    assert!(
-        !stdout(&short).contains("fake npm install"),
-        "{}",
-        stdout(&short)
-    );
-
-    let long = case.run(&["run", "--with", "chalk", "--quiet", "-e", "1"]);
-    assert_success(&long);
-    assert!(
-        !stdout(&long).contains("fake npm install"),
-        "{}",
-        stdout(&long)
-    );
+    let out = case.run(&["run", "--with", "chalk", "-e", "1"]);
+    assert_success(&out);
+    assert_stdout_contains(&out, "fake npm install");
 }
 
 #[test]
