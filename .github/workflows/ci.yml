@@ -158,9 +158,13 @@ jobs:
               & $nvmExe install 26.15.0
               & $nvmExe use 26.15.0
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
-              node --version
+              $nodeDir = Join-Path $nvmDir '.nodejs'
+              if (!(Test-Path (Join-Path $nodeDir 'node.exe'))) { throw "nvm Node link not found at $nodeDir" }
+              $env:Path = "$nodeDir;$env:Path"
+              $nodeVersion = node --version
+              if ($nodeVersion -ne 'v26.15.0') { throw "Expected Node v26.15.0, got $nodeVersion" }
               npm --version
-              (Split-Path (Get-Command node).Source) | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
+              $nodeDir | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
 
           - name: Windows fnm
             os: windows-latest

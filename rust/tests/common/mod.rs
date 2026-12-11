@@ -576,6 +576,7 @@ if defined NTSX_FAKE_TOOLS (
       echo echo tool:%%*
       echo exit /b %%NTSX_TOOL_EXIT%%
     ) > "node_modules\.bin\%%t.cmd"
+    copy /Y "node_modules\.bin\%%t.cmd" "node_modules\.bin\%%t" >nul
   )
 )
 if defined NTSX_NPM_STDERR echo %NTSX_NPM_STDERR% 1>&2
@@ -645,19 +646,38 @@ pub fn invocations(path: &Path) -> Vec<Vec<String>> {
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            // Unix fakes write tab-separated tokens in one line. Batch fakes
-            // cannot easily emit tabs, so fall back to whitespace splitting.
+            // Unix fakes write tab-separated tokens; batch output is a quoted
+            // command line, so split it while preserving quoted arguments.
             if line.contains('\t') {
                 line.split('\t')
                     .map(|token| token.to_string())
                     .collect::<Vec<_>>()
             } else {
-                line.split_whitespace()
-                    .map(|token| token.to_string())
-                    .collect::<Vec<_>>()
+                split_batch_args(line)
             }
         })
         .collect()
+}
+
+fn split_batch_args(line: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    for ch in line.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            ch if ch.is_whitespace() && !quoted => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            ch => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    args
 }
 
 pub fn last_invocation(path: &Path) -> Vec<String> {

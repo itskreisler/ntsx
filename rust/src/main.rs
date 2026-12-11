@@ -185,11 +185,6 @@ async fn main() -> ExitCode {
             let mut found_bin: Option<std::path::PathBuf> = None;
 
             for b in &possible_bins {
-                let cand = bin_dir.join(b);
-                if cand.is_file() {
-                    found_bin = Some(cand);
-                    break;
-                }
                 if cfg!(windows) {
                     // Prefer .exe over .cmd: nvm-windows v2 exposes global
                     // package shims as .exe rather than .cmd.
@@ -201,6 +196,12 @@ async fn main() -> ExitCode {
                     let cand_cmd = bin_dir.join(format!("{b}.cmd"));
                     if cand_cmd.is_file() {
                         found_bin = Some(cand_cmd);
+                        break;
+                    }
+                } else {
+                    let cand = bin_dir.join(b);
+                    if cand.is_file() {
+                        found_bin = Some(cand);
                         break;
                     }
                 }
