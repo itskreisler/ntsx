@@ -27,8 +27,8 @@ fn cache_stats_counts_workspaces_but_not_the_node_runtime_cache() {
     let case = Case::new("cache-stats");
     fs::create_dir_all(case.cache.join("workspace-a/dep/node_modules")).unwrap();
     fs::create_dir_all(case.cache.join("workspace-b/dep/node_modules")).unwrap();
-    fs::create_dir_all(case.cache.join("node/v24.21.0")).unwrap();
-    fs::write(case.cache.join("node/v24.21.0/node"), vec![0u8; 128]).unwrap();
+    fs::create_dir_all(case.cache.join("node/v26.15.0")).unwrap();
+    fs::write(case.cache.join("node/v26.15.0/node"), vec![0u8; 128]).unwrap();
 
     let out = case.run(&["cache", "stats"]);
     assert_success(&out);
@@ -98,8 +98,8 @@ fn cache_prune_removes_incomplete_and_empty_workspaces_only() {
     fs::create_dir_all(incomplete.join("node_modules")).unwrap();
 
     fs::create_dir_all(case.cache.join("ws-empty")).unwrap();
-    fs::create_dir_all(case.cache.join("node/v24.21.0")).unwrap();
-    fs::write(case.cache.join("node/v24.21.0/node"), b"runtime").unwrap();
+    fs::create_dir_all(case.cache.join("node/v26.15.0")).unwrap();
+    fs::write(case.cache.join("node/v26.15.0/node"), b"runtime").unwrap();
 
     let out = case.run(&["cache", "prune"]);
     assert_success(&out);
@@ -113,7 +113,7 @@ fn cache_prune_removes_incomplete_and_empty_workspaces_only() {
         "empty workspace was kept"
     );
     assert!(
-        case.cache.join("node/v24.21.0/node").is_file(),
+        case.cache.join("node/v26.15.0/node").is_file(),
         "node runtime cache was removed"
     );
 }

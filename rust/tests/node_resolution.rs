@@ -21,18 +21,17 @@ fn run_node_runtime(case: &Case, extra: &[&str]) -> std::process::Output {
 #[test]
 fn run_without_node_or_a_manager_downloads_node_automatically() {
     let mut case = Case::new("node-autodownload");
-    case.env("NTSX_DEFAULT_NODE", "24.21.0");
     case.env("NTSX_NODE_STDOUT", "downloaded-node");
-    case.install_fake_download("24.21.0");
+    case.install_fake_download("26.15.0");
 
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
     assert_stdout_contains(&out, "downloaded-node");
 
     let node = if cfg!(windows) {
-        case.cache.join("node/24.21.0/node.exe")
+        case.cache.join("node/26.15.0/node.exe")
     } else {
-        case.cache.join("node/24.21.0/bin/node")
+        case.cache.join("node/26.15.0/bin/node")
     };
     assert!(
         node.is_file(),
@@ -45,8 +44,8 @@ fn run_without_node_or_a_manager_downloads_node_automatically() {
 #[test]
 fn an_auto_downloaded_node_is_reused_without_the_download_tools() {
     let mut case = Case::new("node-autodownload-reuse");
-    case.env("NTSX_DEFAULT_NODE", "24.21.0");
-    case.install_fake_download("24.21.0");
+    case.env("NTSX_DEFAULT_NODE", "26.15.0");
+    case.install_fake_download("26.15.0");
 
     assert_success(&run_node_runtime(&case, &[]));
 
@@ -64,11 +63,11 @@ fn an_auto_downloaded_node_is_reused_without_the_download_tools() {
 fn node_latest_alias_downloads_the_fallback_latest() {
     let mut case = Case::new("node-latest");
     case.env("NTSX_NODE_STDOUT", "latest-node");
-    case.install_fake_download("26.10.0");
+    case.install_fake_download("26.15.0");
     let out = run_node_runtime(&case, &["--node", "latest"]);
     assert_success(&out);
     assert_stdout_contains(&out, "latest-node");
-    assert!(case.cache.join("node/26.10.0/bin/node").is_file());
+    assert!(case.cache.join("node/26.15.0/bin/node").is_file());
 }
 
 #[cfg(unix)]
@@ -76,7 +75,7 @@ fn node_latest_alias_downloads_the_fallback_latest() {
 fn node_lts_alias_downloads_the_fallback_lts() {
     let mut case = Case::new("node-lts");
     case.env("NTSX_NODE_STDOUT", "lts-node");
-    case.install_fake_download("24.21.0");
+    case.install_fake_download("26.15.0");
     let out = run_node_runtime(&case, &["--node", "lts"]);
     assert_success(&out);
     assert_stdout_contains(&out, "lts-node");
@@ -87,8 +86,8 @@ fn node_lts_alias_downloads_the_fallback_lts() {
 fn node_major_alias_downloads_the_fallback_patch() {
     let mut case = Case::new("node-major");
     case.env("NTSX_NODE_STDOUT", "major-node");
-    case.install_fake_download("22.23.3");
-    let out = run_node_runtime(&case, &["--node", "22"]);
+    case.install_fake_download("26.15.0");
+    let out = run_node_runtime(&case, &["--node", "26"]);
     assert_success(&out);
     assert_stdout_contains(&out, "major-node");
 }
@@ -96,7 +95,7 @@ fn node_major_alias_downloads_the_fallback_patch() {
 #[test]
 fn nvm_node_is_found_when_it_is_not_on_path() {
     let mut case = Case::new("node-nvm");
-    case.install_manager_node("nvm", "24.21.0");
+    case.install_manager_node("nvm", "26.15.0");
     case.env("NTSX_NODE_STDOUT", "nvm-node");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -107,16 +106,16 @@ fn nvm_node_is_found_when_it_is_not_on_path() {
 fn nvm_prefers_the_newest_installed_version() {
     let mut case = Case::new("node-nvm-newest");
     case.install_manager_node("nvm", "20.1.0");
-    case.install_manager_node("nvm", "24.21.0");
+    case.install_manager_node("nvm", "26.15.0");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
-    assert_stdout_contains(&out, "fake-node:v24.21.0");
+    assert_stdout_contains(&out, "fake-node:v26.15.0");
 }
 
 #[test]
 fn fnm_node_is_found_when_it_is_not_on_path() {
     let mut case = Case::new("node-fnm");
-    case.install_manager_node("fnm", "24.21.0");
+    case.install_manager_node("fnm", "26.15.0");
     case.env("NTSX_NODE_STDOUT", "fnm-node");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -128,7 +127,7 @@ fn fnm_node_is_found_when_it_is_not_on_path() {
 fn node_in_user_local_bin_is_found_when_it_is_not_on_path() {
     // `uv tool` and similar installers put executables in ~/.local/bin.
     let mut case = Case::new("node-local-bin");
-    case.install_local_bin_node("24.21.0");
+    case.install_local_bin_node("26.15.0");
     case.env("NTSX_NODE_STDOUT", "local-bin-node");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -138,7 +137,7 @@ fn node_in_user_local_bin_is_found_when_it_is_not_on_path() {
 #[test]
 fn nvm_windows_appdata_layout_is_found_without_env_vars() {
     let mut case = Case::new("node-appdata-nvm");
-    case.install_appdata_manager_node("nvm", "24.21.0");
+    case.install_appdata_manager_node("nvm", "26.15.0");
     case.env("NTSX_NODE_STDOUT", "appdata-nvm");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -148,7 +147,7 @@ fn nvm_windows_appdata_layout_is_found_without_env_vars() {
 #[test]
 fn fnm_local_appdata_layout_is_found_without_env_vars() {
     let mut case = Case::new("node-appdata-fnm");
-    case.install_appdata_manager_node("fnm", "24.21.0");
+    case.install_appdata_manager_node("fnm", "26.15.0");
     case.env("NTSX_NODE_STDOUT", "appdata-fnm");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -159,7 +158,7 @@ fn fnm_local_appdata_layout_is_found_without_env_vars() {
 fn nvm_windows_v2_author_software_layout_is_found() {
     // winget installs nvm-windows v2 under %LOCALAPPDATA%\Author Software\nvm.
     let mut case = Case::new("node-nvm-v2");
-    case.install_nvm_v2_node("24.21.0");
+    case.install_nvm_v2_node("26.15.0");
     case.env("NTSX_NODE_STDOUT", "nvm-v2");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -170,7 +169,7 @@ fn nvm_windows_v2_author_software_layout_is_found() {
 fn chocolatey_all_user_nvm_layout_is_found() {
     // choco installs nvm-windows under %PROGRAMDATA%\nvm.
     let mut case = Case::new("node-choco-nvm");
-    case.install_chocolatey_nvm_node("24.21.0");
+    case.install_chocolatey_nvm_node("26.15.0");
     case.env("NTSX_NODE_STDOUT", "choco-nvm");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -180,7 +179,7 @@ fn chocolatey_all_user_nvm_layout_is_found() {
 #[test]
 fn fnm_default_alias_is_found_without_fnm_env() {
     let mut case = Case::new("node-fnm-alias");
-    case.install_fnm_alias_node("24.21.0");
+    case.install_fnm_alias_node("26.15.0");
     case.env("NTSX_NODE_STDOUT", "fnm-alias");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -191,7 +190,7 @@ fn fnm_default_alias_is_found_without_fnm_env() {
 #[test]
 fn winget_portable_link_node_is_found() {
     let mut case = Case::new("node-winget-link");
-    case.install_winget_link_node("24.21.0");
+    case.install_winget_link_node("26.15.0");
     case.env("NTSX_NODE_STDOUT", "winget-link");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -201,7 +200,7 @@ fn winget_portable_link_node_is_found() {
 #[test]
 fn volta_local_appdata_layout_is_found_without_env_vars() {
     let mut case = Case::new("node-appdata-volta");
-    case.install_appdata_manager_node("volta", "24.21.0");
+    case.install_appdata_manager_node("volta", "26.15.0");
     case.env("NTSX_NODE_STDOUT", "appdata-volta");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -211,7 +210,7 @@ fn volta_local_appdata_layout_is_found_without_env_vars() {
 #[test]
 fn n_prefix_node_is_found_when_it_is_not_on_path() {
     let mut case = Case::new("node-n");
-    case.install_manager_node("n", "24.21.0");
+    case.install_manager_node("n", "26.15.0");
     case.env("NTSX_NODE_STDOUT", "n-node");
     let out = run_node_runtime(&case, &[]);
     assert_success(&out);
@@ -222,8 +221,8 @@ fn n_prefix_node_is_found_when_it_is_not_on_path() {
 #[test]
 fn node_system_falls_back_to_auto_download_when_no_host_node_exists() {
     let mut case = Case::new("node-system-download");
-    case.env("NTSX_DEFAULT_NODE", "24.21.0");
-    case.install_fake_download("24.21.0");
+    case.env("NTSX_DEFAULT_NODE", "26.15.0");
+    case.install_fake_download("26.15.0");
     case.env("NTSX_NODE_STDOUT", "system-fallback");
     let out = run_node_runtime(&case, &["--node", "system"]);
     assert_success(&out);
@@ -234,7 +233,7 @@ fn node_system_falls_back_to_auto_download_when_no_host_node_exists() {
 #[test]
 fn node_flag_errors_are_reported_clearly() {
     let mut case = Case::new("node-download-failure");
-    case.env("NTSX_DEFAULT_NODE", "24.21.0");
+    case.env("NTSX_DEFAULT_NODE", "26.15.0");
     let fail_bin = case.dir.path.join("fail-bin");
     write_exe(&fail_bin, "curl", "exit 1\n", "exit /b 1\r\n");
     case.env("PATH", fail_bin.into_os_string());

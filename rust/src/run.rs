@@ -312,13 +312,17 @@ pub async fn generate_lockfile(
 
     let default_node = PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" });
     let node_path = node_bin.map(Path::to_path_buf).unwrap_or(default_node);
-    let node_ver = match std_command(&node_path).arg("--version").output() {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .trim_start_matches('v')
-            .to_string(),
-        _ => "22.0.0".to_string(),
-    };
+    let node_output = std_command(&node_path).arg("--version").output()?;
+    if !node_output.status.success() {
+        return Err(format!("Node.js version command failed with {}", node_output.status).into());
+    }
+    let node_ver = String::from_utf8_lossy(&node_output.stdout)
+        .trim()
+        .trim_start_matches('v')
+        .to_string();
+    if node_ver.is_empty() {
+        return Err("Node.js version command returned no version".into());
+    }
 
     let lock_data = LockfileData {
         version: 1,
@@ -805,28 +809,28 @@ mod tests {
  * @with chalk
  * @with @scope/pkg@^2.1.0
  * @with chalk
- * @node {24.21.0}
+ * @node {26.15.0}
  * @runtime {tsx}
  */
 console.log('x')
 "#;
         let meta = parse_metadata_string(source).unwrap();
         assert_eq!(meta.dependencies, vec!["chalk@latest", "@scope/pkg@^2.1.0"]);
-        assert_eq!(meta.node.as_deref(), Some("24.21.0"));
+        assert_eq!(meta.node.as_deref(), Some("26.15.0"));
         assert_eq!(meta.runtime.as_deref(), Some("tsx"));
     }
 
     #[test]
     fn metadata_accepts_duplicate_identical_node_and_runtime() {
-        let source = "/**\n * @ntsx\n * @node {24}\n * @node {24}\n * @runtime {node}\n * @runtime {node}\n */\n";
+        let source = "/**\n * @ntsx\n * @node {26}\n * @node {26}\n * @runtime {node}\n * @runtime {node}\n */\n";
         let meta = parse_metadata_string(source).unwrap();
-        assert_eq!(meta.node.as_deref(), Some("24"));
+        assert_eq!(meta.node.as_deref(), Some("26"));
         assert_eq!(meta.runtime.as_deref(), Some("node"));
     }
 
     #[test]
     fn metadata_rejects_conflicting_node_and_runtime() {
-        let node = "/**\n * @ntsx\n * @node {24}\n * @node {22}\n */\n";
+        let node = "/**\n * @ntsx\n * @node {26.15.0}\n * @node {26.14.0}\n */\n";
         let err = parse_metadata_string(node).unwrap_err();
         assert!(err.contains("duplicate @node"), "{err}");
 
@@ -905,7 +909,7 @@ console.log('x')
             r#"{
               "version": 1,
               "script": "app.js",
-              "runtime": { "name": "node", "version": "24.21.0" },
+              "runtime": { "name": "node", "version": "26.15.0" },
               "dependencies": { "chalk": { "version": "5.3.0" } }
             }"#,
         )
@@ -913,12 +917,32 @@ console.log('x')
 
         let parsed = read_lockfile(&script).unwrap();
         assert_eq!(parsed.version, 1);
-        assert_eq!(parsed.runtime.version, "24.21.0");
+        assert_eq!(parsed.runtime.version, "26.15.0");
         assert_eq!(parsed.dependencies["chalk"].version, "5.3.0");
 
         fs::write(&lock, "not json").unwrap();
         assert!(read_lockfile(&script).is_none());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn lockfile_does_not_invent_a_node_version_when_version_check_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("ntsx-lock-bad-node-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("app.js");
+        fs::write(&script, "console.log(1)").unwrap();
+        let node = dir.join("node");
+        fs::write(&node, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let result = generate_lockfile(script.to_str().unwrap(), &[], Some(&node)).await;
+        assert!(result.is_err());
+        assert!(!dir.join("app.js.lock").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

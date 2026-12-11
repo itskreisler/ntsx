@@ -9,8 +9,13 @@ permissions:
   contents: write
 
 jobs:
+  tests:
+    name: Validate release candidate
+    uses: ./.github/workflows/ci.yml
+
   create-release:
     name: Create draft release
+    needs: tests
     runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.draft.outputs.release_id }}
@@ -25,9 +30,13 @@ jobs:
             const fs = require('fs');
             const { owner, repo } = context.repo;
             const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+            const expectedTag = `v${version}`;
             const tag = context.ref.startsWith('refs/tags/')
               ? context.ref.slice('refs/tags/'.length)
-              : `v${version}`;
+              : expectedTag;
+            if (tag !== expectedTag) {
+              throw new Error(`Release tag ${tag} must match package version ${expectedTag}`);
+            }
             const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo });
             let release = releases.find((r) => r.draft && r.tag_name === tag);
             if (!release) {
@@ -48,7 +57,8 @@ jobs:
                   '',
                   'Or install via npm:',
                   '```bash',
-                  'npm install -g @kreisler/ntsx',
+                  'npx -y @kreisler/ntsx --install',
+                  '# Add --local-bin to install under ~/.local/bin on Linux',
                   '```',
                 ].join('\n'),
                 draft: true,
@@ -74,12 +84,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -89,12 +93,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust -> target
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build JS CLI
-        run: npm run build
 
       - name: Install Cross-compilation tools (Linux)
         if: matrix.target == 'linux'

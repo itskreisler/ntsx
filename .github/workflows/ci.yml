@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -13,26 +14,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # JavaScript implementation: keeps the existing behaviour suite green.
-  test:
-    name: JS tests (Node ${{ matrix.node }})
+  installer:
+    name: TypeScript installer
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.5.1
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
-      - run: pnpm build && node dist/ntsx.js --version
+          node-version: 26.15.0
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run build
+      - run: node dist/ntsx.js --help
 
   # Rust implementation: unit tests + integration tests. The integration suite
   # installs fake node/npm/npx/tsx shims and isolates HOME/USERPROFILE/APPDATA,
@@ -72,9 +66,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Linux system Node
+          - name: Linux system Node 26.15.0
             os: ubuntu-latest
             kind: linux-system
+            node_version: 26.15.0
+            run_cmd: ./rust/target/release/examples/smoke
+            setup: |
+              node --version
+              npm --version
+
+          - name: Linux system Node 27.0.0-alpha.0.3.0
+            os: ubuntu-latest
+            kind: linux-system
+            node_version: 27.0.0-alpha.0.3.0
             run_cmd: ./rust/target/release/examples/smoke
             setup: |
               node --version
@@ -86,7 +90,7 @@ jobs:
             run_cmd: ./rust/target/release/examples/smoke
             setup: |
               sudo npm install -g n@latest
-              sudo n latest
+              sudo n 26.15.0
               node --version
               npm --version
               echo "$(dirname "$(command -v node)")" >> "$GITHUB_PATH"
@@ -99,8 +103,8 @@ jobs:
               export NVM_DIR="$HOME/.nvm"
               curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
               . "$NVM_DIR/nvm.sh"
-              nvm install --lts
-              nvm use --lts
+              nvm install 26.15.0
+              nvm use 26.15.0
               node --version
               npm --version
               echo "$(dirname "$(command -v node)")" >> "$GITHUB_PATH"
@@ -113,8 +117,8 @@ jobs:
               curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$HOME/.fnm" --skip-shell
               export PATH="$HOME/.fnm:$PATH"
               eval "$(fnm env --shell bash)"
-              fnm install --lts
-              fnm use --install-if-missing lts-latest
+              fnm install 26.15.0
+              fnm use 26.15.0
               node --version
               npm --version
               echo "$(dirname "$(command -v node)")" >> "$GITHUB_PATH"
@@ -124,7 +128,7 @@ jobs:
             kind: windows-choco
             run_cmd: ./rust/target/release/examples/smoke.exe
             setup_win: |
-              choco install nodejs-lts -y --no-progress
+              choco install nodejs-lts --version=26.15.0 -y --no-progress
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               node --version
               npm --version
@@ -135,7 +139,7 @@ jobs:
             kind: windows-winget
             run_cmd: ./rust/target/release/examples/smoke.exe
             setup_win: |
-              winget install --id OpenJS.NodeJS.LTS -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
+              winget install --id OpenJS.NodeJS.LTS -e --version 26.15.0 --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               node --version
               npm --version
@@ -149,9 +153,8 @@ jobs:
               choco install nvm -y --no-progress
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               nvm version
-              nvm install lts
-              $installed = (nvm list | Select-String -Pattern '(\d+\.\d+\.\d+)' | ForEach-Object { $_.Matches[0].Value } | Select-Object -First 1)
-              nvm use $installed
+              nvm install 26.15.0
+              nvm use 26.15.0
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               node --version
               npm --version
@@ -165,8 +168,8 @@ jobs:
               choco install fnm -y --no-progress
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               fnm env --shell powershell | Out-String | Invoke-Expression
-              fnm install --lts
-              fnm use --install-if-missing lts-latest
+              fnm install 26.15.0
+              fnm use 26.15.0
               node --version
               npm --version
               (Split-Path (Get-Command node).Source) | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
@@ -179,7 +182,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: matrix.kind == 'linux-system'
         with:
-          node-version: 22
+          node-version: ${{ matrix.node_version }}
       - name: Build ntsx and the smoke harness
         run: |
           cargo build --release
@@ -228,7 +231,7 @@ jobs:
         run: |
           sudo xd login ntsx-no-node --user root \
             -e NTSX_BIN=/usr/bin/ntsx \
-            -e NTSX_SMOKE_NODE=24.21.0 \
+            -e NTSX_SMOKE_NODE=26.15.0 \
             -b "$PWD/rust/target/release/ntsx:/usr/bin/ntsx" \
             -b "$PWD/rust/target/release/examples/smoke:/usr/bin/smoke" \
             -w /root \

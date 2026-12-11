@@ -20,7 +20,7 @@ ntsx run --with chalk -e "import c from 'chalk'; console.log(c.green('hola mundo
   <b>tsx</b> ·
   <b>npx</b> ·
   <b>uv --with</b> ·
-  <b>Node ≥ 22</b>
+  <b>Node ≥ 26</b>
 </p>
 
 </div>
@@ -47,7 +47,7 @@ ntsx run --with qrcode -e "import QR from 'qrcode'; QR.toString('https://npmjs.c
 ntsx run --with chalk@^4 script.js arg1
 
 # fijando versión de Node
-ntsx run --node 24 script.ts
+ntsx run --node 26.15.0 script.ts
 
 # generar lockfile
 ntsx lock script.ts
@@ -87,7 +87,7 @@ ntsx run --with argv2object -e "import a from 'argv2object'; console.log(a())" -
 #                                                                          ↑ args del script
 ```
 
-## Ejemplos reales (probados ✅)
+## Ejemplos reales
 
 ```bash
 # 🕷️ Scraper con axios + jsdom
@@ -127,7 +127,7 @@ ntsx run --with argv2object -e "import a from 'argv2object'; console.log(a(true)
 `SIGINT`/`SIGTERM` (Ctrl+C o `pm2 stop`). Así un server aguanta las 24/7 y tu proyecto queda limpio:
 
 ```bash
-pm2 start node --name api -- dist/ntsx.js run --with express examples/express-api.ts
+pm2 start ntsx --name api -- run --with express examples/express-api.ts
 pm2 list
 curl http://localhost:3000/
 pm2 stop api       # → el node_modules original vuelve a su sitio
@@ -197,7 +197,7 @@ Los scripts pueden declarar sus dependencias y versión de Node directamente en 
 //   "axios",
 //   "chalk"
 // ]
-// node = "24"
+// node = "26.15.0"
 // ///
 
 import chalk from 'chalk'
@@ -216,28 +216,28 @@ Y ejecutarse simplemente con: `ntsx run script.ts`
 ## Instalación
 
 ```bash
-npm install -g @kreisler/ntsx   # 🚀 uso directo: `ntsx` queda en tu PATH
+npx -y @kreisler/ntsx --install
 ```
 
-O, desde este repo:
+Usa `--local-bin` para forzar `~/.local/bin` en Linux. En Windows, el instalador siempre usa `%USERPROFILE%\\.local\\bin` y agrega esa ruta al PATH del usuario. Linux usa `/usr/bin` si tiene permisos y, si no, recurre a `~/.local/bin`.
 
 ```bash
-npm install                 # deps del desarrollo
-npm run build               # tsup → dist/ntsx.js (single-file, shebang)
-npm link                    # opcional: `ntsx` en tu PATH
+npx -y @kreisler/ntsx --install --local-bin
 ```
 
-**Requisitos:** Node ≥ 22 · `tsx` (si no está, `npx -y tsx` de fallback).
+El paquete npm es solo un instalador TypeScript. Detecta la plataforma, descarga el binario correspondiente a la versión del paquete desde GitHub Releases y lo instala. Los binarios solo se publican después de que pasen los tests Rust y los smoke tests de CI.
+
+**Requisitos:** Node ≥ 26. Para desarrollar el instalador desde este repositorio, ejecuta `npm install && npm run build`; Rust/Cargo es necesario para el CLI nativo y sus tests.
 
 ## Stack
 
-- TypeScript + Commander (CLI) + zod (validación)
-- `tsup` → bundle autosuficiente (`commander`, `zod` incluidos en `dist`)
-- Tests con `node:test` (63/63 ✅)
+- Rust es la fuente de verdad del CLI y sus tests
+- El paquete npm TypeScript detecta la plataforma e instala el binario release correspondiente
+- Suite Rust: `cargo test --manifest-path rust/Cargo.toml`
 
 ---
 
-## 25/25 tests pasan ✅
+## Referencia de flags
 
 Sí, todos los flags funcionan correctamente. La descripción del comando es correcta:
 
@@ -272,7 +272,7 @@ $env:USER_ID="67"; ntsx run [run flags] ./file.ts -- [flags & arguments for file
 **Flags independientes** (funcionan sin otros flags):
 - `-e, --eval <code>` → `ntsx run -e "console.log('hola')"` ✅
 - `-d, --debug` → `ntsx run -d -e "console.log('hola')"` ✅
-- `--node <version>` → `ntsx run --node 24.1.0 -e "console.log(process.version)"` ✅
+- `--node <version>` → `ntsx run --node 26.15.0 -e "console.log(process.version)"` ✅
 - `<script>` → `ntsx run script.ts` ✅
 
 **Flags que requieren otros flags:**
@@ -308,27 +308,15 @@ ntsx run --npm-args --loglevel=error --with chalk -e "..."
 ntsx run -q --with chalk -e "..."
 
 # --node + -e
-ntsx run --node 24.1.0 -e "console.log(process.version)"
+ntsx run --node 26.15.0 -e "console.log(process.version)"
 
 # -- + script
 ntsx run script.ts -- --name test --value 123
 ```
 
-### Tests verificados (25/25):
+### Pruebas
 
-- ✅ Ejecución de código JS/TS con `-e`
-- ✅ Ejecución de archivos `.mjs` y `.ts`
-- ✅ Instalación de paquetes con `--with`
-- ✅ Múltiples paquetes con `--with`
-- ✅ Paquetes scoped con versión
-- ✅ Pasar argumentos después de `--`
-- ✅ `--tsx-args` (versión, múltiples, env-file, tsconfig)
-- ✅ `--node-args` (versión, env-file)
-- ✅ Carga de `.env` con `--env-file`
-- ✅ Ejemplos del `--help` (5/5)
-- ✅ Detección de UTF-16
-- ✅ `--debug`
-- ✅ `cache dir` y `cache stats`
+Desde la raíz del repositorio, ejecuta `cargo test --manifest-path rust/Cargo.toml`.
 
 ---
 

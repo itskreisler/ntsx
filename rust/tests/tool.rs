@@ -56,8 +56,8 @@ fn tool_node_flag_uses_a_cached_node_build() {
     case.install_npm();
     case.npm_packages(&["chalk"]);
     case.npm_tools(&["chalk"]);
-    case.install_cached_node("24.21.0");
-    let out = case.run(&["tool", "run", "--node", "24.21.0", "chalk", "hi"]);
+    case.install_cached_node("26.15.0");
+    let out = case.run(&["tool", "run", "--node", "26.15.0", "chalk", "hi"]);
     assert_success(&out);
     assert_stdout_contains(&out, "tool:hi");
 }
@@ -68,8 +68,8 @@ fn tool_global_node_flag_also_works() {
     case.install_npm();
     case.npm_packages(&["chalk"]);
     case.npm_tools(&["chalk"]);
-    case.install_cached_node("24.21.0");
-    let out = case.run(&["tool", "--node", "24.21.0", "chalk", "hi"]);
+    case.install_cached_node("26.15.0");
+    let out = case.run(&["tool", "--node", "26.15.0", "chalk", "hi"]);
     assert_success(&out);
     assert_stdout_contains(&out, "tool:hi");
 }

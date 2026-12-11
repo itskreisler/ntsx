@@ -1,5 +1,4 @@
 import express from 'express'
-import axios from 'axios'
 import cors from 'cors'
 import multer from 'multer'
 import { z } from 'zod'
@@ -14,10 +13,9 @@ const schema = z.object({
   email: z.string().email(),
 })
 
-app.post('/upload', upload.single('file'), async (req, res) => {
+app.post('/upload', upload.single('file'), (req, res) => {
   const data = schema.parse(req.body)
-  const response = await axios.get('https://api.github.com/repos/itskreisler/ntsx')
-  res.json({ data, file: req.file?.originalname, repo: response.data.full_name })
+  res.json({ data, file: req.file?.originalname, repo: 'itskreisler/ntsx' })
 })
 
 console.log('express-stack module initialized')

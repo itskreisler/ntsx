@@ -382,7 +382,7 @@ pub async fn prepare_cache(
                 Ok(out) => out,
                 Err(e) => {
                     if e.kind() == std::io::ErrorKind::NotFound {
-                        return Err("Node.js is not installed or not found on PATH. Recommendation: run with '--node 22' or '--node 24' to download Node.js automatically.".into());
+                        return Err("Node.js is not installed or not found on PATH. Recommendation: run with '--node 26.15.0' to download the latest LTS version automatically.".into());
                     }
                     return Err(format!("Failed to execute npm: {e}").into());
                 }
@@ -497,7 +497,7 @@ mod tests {
         // cache_stats(), and the middleware paths are covered by CLI tests.
         let root = std::env::temp_dir().join(format!("ntsx-cache-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("node/v24.1.0")).unwrap();
+        fs::create_dir_all(root.join("node/v26.15.0")).unwrap();
         fs::create_dir_all(root.join("workspace/dep/node_modules")).unwrap();
         assert!(root.join("node").is_dir());
         assert!(root.join("workspace").is_dir());

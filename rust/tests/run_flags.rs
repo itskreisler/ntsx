@@ -243,12 +243,12 @@ fn run_node_system_uses_the_host_node() {
 #[test]
 fn run_node_exact_version_uses_the_download_cache() {
     let mut case = Case::new("run-node-exact");
-    case.install_cached_node("24.21.0");
+    case.install_cached_node("26.15.0");
     case.env("NTSX_NODE_STDOUT", "cached-node-ok");
     let out = case.run(&[
         "run",
         "--node",
-        "24.21.0",
+        "26.15.0",
         "--eval-runtime",
         "node",
         "-e",
@@ -256,15 +256,15 @@ fn run_node_exact_version_uses_the_download_cache() {
     ]);
     assert_success(&out);
     assert_stdout_contains(&out, "cached-node-ok");
-    assert!(case.cache.join("node/24.21.0").exists());
+    assert!(case.cache.join("node/26.15.0").exists());
 }
 
 #[test]
 fn run_node_major_version_reuses_a_matching_cached_build() {
     let mut case = Case::new("run-node-major");
-    case.install_cached_node("24.21.0");
+    case.install_cached_node("26.15.0");
     case.env("NTSX_NODE_STDOUT", "major-cache-ok");
-    let out = case.run(&["run", "--node", "24", "--eval-runtime", "node", "-e", "1"]);
+    let out = case.run(&["run", "--node", "26", "--eval-runtime", "node", "-e", "1"]);
     assert_success(&out);
     assert_stdout_contains(&out, "major-cache-ok");
 }
@@ -336,11 +336,11 @@ fn run_script_metadata_adds_dependencies_node_and_runtime() {
     let mut case = Case::new("run-metadata");
     case.install_npm();
     case.npm_packages(&["chalk"]);
-    case.install_cached_node("24.21.0");
+    case.install_cached_node("26.15.0");
     case.env("NTSX_NODE_STDOUT", "metadata-ok");
     case.write_work_file(
         "meta.ts",
-        "/**\n * @ntsx\n * @with chalk\n * @node {24.21.0}\n * @runtime {tsx}\n */\nconsole.log(1)\n",
+        "/**\n * @ntsx\n * @with chalk\n * @node {26.15.0}\n * @runtime {tsx}\n */\nconsole.log(1)\n",
     );
     let out = case.run(&["run", "meta.ts"]);
     assert_success(&out);
@@ -353,7 +353,7 @@ fn run_metadata_error_is_reported() {
     case.toolchain();
     case.write_work_file(
         "bad.ts",
-        "/**\n * @ntsx\n * @node {24}\n * @node {22}\n */\nconsole.log(1)\n",
+        "/**\n * @ntsx\n * @node {26.15.0}\n * @node {26.14.0}\n */\nconsole.log(1)\n",
     );
     let out = case.run(&["run", "bad.ts"]);
     assert_failure(&out);

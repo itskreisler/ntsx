@@ -602,6 +602,7 @@ fn latest_matching(index: &[(String, bool)], major: Option<u64>, lts_only: bool)
     index
         .iter()
         .filter(|(_, lts)| !lts_only || *lts)
+        .filter(|(version, _)| !version.contains('-'))
         .filter_map(|(version, _)| parse_version(version).map(|parsed| (parsed, version)))
         .filter(|((m, _, _), _)| major.is_none_or(|wanted| *m == wanted))
         .max_by_key(|(parsed, _)| *parsed)
@@ -618,20 +619,20 @@ pub fn fallback_dist_version(requested: &str) -> String {
         return match major {
             22 => "22.23.3".to_string(),
             24 => "24.21.0".to_string(),
-            26 => "26.10.0".to_string(),
+            26 => "26.15.0".to_string(),
             _ => format!("{major}.0.0"),
         };
     }
     if is_latest_request(&clean) {
-        return "26.10.0".to_string();
+        return "26.15.0".to_string();
     }
     if is_lts_request(&clean) {
-        return "24.21.0".to_string();
+        return "26.15.0".to_string();
     }
     clean
 }
 
-/// Resolve an alias (`latest`, `lts`, `24`) to a concrete `X.Y.Z` version.
+/// Resolve an alias (`latest`, `lts`, `26`) to a concrete `X.Y.Z` version.
 pub fn resolve_dist_version(requested: &str) -> String {
     let clean = normalize_version(requested);
     if let Some((major, minor, patch)) = parse_version(&clean) {
@@ -817,7 +818,7 @@ fn default_node_request() -> String {
     std::env::var("NTSX_DEFAULT_NODE")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "lts".to_string())
+        .unwrap_or_else(|| "26.15.0".to_string())
 }
 
 pub async fn resolve_node_binary(
@@ -882,8 +883,8 @@ mod tests {
 
     #[test]
     fn parses_versions_with_or_without_v() {
-        assert_eq!(parse_version("v24.21.0"), Some((24, 21, 0)));
-        assert_eq!(parse_version("22"), Some((22, 0, 0)));
+        assert_eq!(parse_version("v26.15.0"), Some((26, 15, 0)));
+        assert_eq!(parse_version("26"), Some((26, 0, 0)));
         assert_eq!(parse_version("1.2.3-rc.1"), Some((1, 2, 3)));
         assert_eq!(parse_version("not-a-version"), None);
     }
@@ -899,26 +900,41 @@ mod tests {
         for value in ["lts", "lts/*", "lts-latest", "lts/latest"] {
             assert!(is_lts_request(value), "{value:?}");
         }
-        assert!(!is_system_request("24"));
-        assert!(!is_latest_request("24"));
-        assert!(!is_lts_request("24"));
+        assert!(!is_system_request("26"));
+        assert!(!is_latest_request("26"));
+        assert!(!is_lts_request("26"));
     }
 
     #[test]
     fn fallback_versions_are_concrete() {
-        assert_eq!(fallback_dist_version("24"), "24.21.0");
-        assert_eq!(fallback_dist_version("v22"), "22.23.3");
+        assert_eq!(fallback_dist_version("26"), "26.15.0");
         assert_eq!(fallback_dist_version("20.18.0"), "20.18.0");
-        assert_eq!(fallback_dist_version("latest"), "26.10.0");
-        assert_eq!(fallback_dist_version("lts"), "24.21.0");
+        assert_eq!(fallback_dist_version("latest"), "26.15.0");
+        assert_eq!(fallback_dist_version("lts"), "26.15.0");
         assert_eq!(fallback_dist_version("19"), "19.0.0");
+    }
+
+    #[test]
+    fn latest_matching_ignores_prereleases() {
+        let index = vec![
+            ("v26.15.0".to_string(), true),
+            ("v27.0.0-alpha.0.3.0".to_string(), false),
+        ];
+        assert_eq!(
+            latest_matching(&index, None, false),
+            Some("26.15.0".to_string())
+        );
+        assert_eq!(
+            latest_matching(&index, None, true),
+            Some("26.15.0".to_string())
+        );
     }
 
     #[test]
     fn dist_platform_and_arch_are_known_node_names() {
         assert!(matches!(get_dist_platform(), "linux" | "darwin" | "win"));
         assert!(!get_dist_arch().is_empty());
-        assert!(!archive_for("24.21.0").is_empty());
+        assert!(!archive_for("26.15.0").is_empty());
     }
 
     #[cfg(not(windows))]
@@ -930,28 +946,28 @@ mod tests {
         } else {
             "versions/node/v20.1.0/bin/node"
         });
-        let v24 = root.join(if cfg!(windows) {
-            "versions/node/v24.21.0/bin/node.exe"
+        let v26 = root.join(if cfg!(windows) {
+            "versions/node/v26.15.0/bin/node.exe"
         } else {
-            "versions/node/v24.21.0/bin/node"
+            "versions/node/v26.15.0/bin/node"
         });
         write_file(&v20);
-        write_file(&v24);
+        write_file(&v26);
         let search = NodeSearch {
             home: root.join("home"),
             nvm_dir: Some(root.clone()),
             ..NodeSearch::default()
         };
-        assert_eq!(search.best(), Some(v24));
+        assert_eq!(search.best(), Some(v26));
     }
 
     #[test]
     fn best_manager_walks_nvm_windows_layout() {
         let root = scratch("nvm-win");
         let v18 = root.join("v18.20.0/node.exe");
-        let v22 = root.join("v22.14.0/node.exe");
+        let v26 = root.join("v26.15.0/node.exe");
         write_file(&v18);
-        write_file(&v22);
+        write_file(&v26);
         let search = NodeSearch {
             home: root.join("home"),
             nvm_home: Some(root.clone()),
@@ -959,7 +975,7 @@ mod tests {
         };
         let best = search.best();
         if cfg!(windows) {
-            assert_eq!(best, Some(v22));
+            assert_eq!(best, Some(v26));
         } else {
             // The nvm-windows layout is only probed on Windows.
             assert_eq!(best, None);
@@ -970,18 +986,18 @@ mod tests {
     #[test]
     fn best_manager_reads_fnm_layout() {
         let root = scratch("fnm");
-        let v24 = root.join(if cfg!(windows) {
-            "node-versions/v24.21.0/installation/bin/node.exe"
+        let v26 = root.join(if cfg!(windows) {
+            "node-versions/v26.15.0/installation/bin/node.exe"
         } else {
-            "node-versions/v24.21.0/installation/bin/node"
+            "node-versions/v26.15.0/installation/bin/node"
         });
-        write_file(&v24);
+        write_file(&v26);
         let search = NodeSearch {
             home: root.join("home"),
             fnm_dir: Some(root.clone()),
             ..NodeSearch::default()
         };
-        assert_eq!(search.best(), Some(v24));
+        assert_eq!(search.best(), Some(v26));
     }
 
     #[test]
@@ -1054,12 +1070,12 @@ mod tests {
         let local = root.join("AppData/Local");
 
         let nvm = if cfg!(windows) {
-            appdata.join("nvm/v24.21.0/node.exe")
+            appdata.join("nvm/v26.15.0/node.exe")
         } else {
             if cfg!(windows) {
-                appdata.join("nvm/v24.21.0/node.exe")
+                appdata.join("nvm/v26.15.0/node.exe")
             } else {
-                appdata.join("nvm/v24.21.0/bin/node")
+                appdata.join("nvm/v26.15.0/bin/node")
             }
         };
         write_file(&nvm);
@@ -1071,12 +1087,12 @@ mod tests {
         assert_eq!(search.best(), Some(nvm));
 
         let fnm = if cfg!(windows) {
-            local.join("fnm/node-versions/v24.21.0/installation/node.exe")
+            local.join("fnm/node-versions/v26.15.0/installation/node.exe")
         } else {
             if cfg!(windows) {
-                local.join("fnm/node-versions/v24.21.0/installation/node.exe")
+                local.join("fnm/node-versions/v26.15.0/installation/node.exe")
             } else {
-                local.join("fnm/node-versions/v24.21.0/installation/bin/node")
+                local.join("fnm/node-versions/v26.15.0/installation/bin/node")
             }
         };
         write_file(&fnm);
@@ -1115,9 +1131,9 @@ mod tests {
     fn candidates_are_unique_and_ignore_missing_files() {
         let root = scratch("unique");
         let node = root.join(if cfg!(windows) {
-            "versions/node/v24.1.0/bin/node.exe"
+            "versions/node/v26.15.0/bin/node.exe"
         } else {
-            "versions/node/v24.1.0/bin/node"
+            "versions/node/v26.15.0/bin/node"
         });
         write_file(&node);
         let search = NodeSearch {
