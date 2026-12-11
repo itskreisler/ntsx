@@ -924,8 +924,16 @@ mod tests {
     #[test]
     fn best_manager_prefers_highest_nvm_version() {
         let root = scratch("nvm");
-        let v20 = root.join(if cfg!(windows) { "versions/node/v20.1.0/bin/node.exe" } else { "versions/node/v20.1.0/bin/node" });
-        let v24 = root.join(if cfg!(windows) { "versions/node/v24.21.0/bin/node.exe" } else { "versions/node/v24.21.0/bin/node" });
+        let v20 = root.join(if cfg!(windows) {
+            "versions/node/v20.1.0/bin/node.exe"
+        } else {
+            "versions/node/v20.1.0/bin/node"
+        });
+        let v24 = root.join(if cfg!(windows) {
+            "versions/node/v24.21.0/bin/node.exe"
+        } else {
+            "versions/node/v24.21.0/bin/node"
+        });
         write_file(&v20);
         write_file(&v24);
         let search = NodeSearch {
@@ -960,7 +968,11 @@ mod tests {
     #[test]
     fn best_manager_reads_fnm_layout() {
         let root = scratch("fnm");
-        let v24 = root.join(if cfg!(windows) { "node-versions/v24.21.0/installation/bin/node.exe" } else { "node-versions/v24.21.0/installation/bin/node" });
+        let v24 = root.join(if cfg!(windows) {
+            "node-versions/v24.21.0/installation/bin/node.exe"
+        } else {
+            "node-versions/v24.21.0/installation/bin/node"
+        });
         write_file(&v24);
         let search = NodeSearch {
             home: root.join("home"),
@@ -974,7 +986,11 @@ mod tests {
     fn best_manager_reads_fnm_multishell_and_n_prefix() {
         let root = scratch("fnm-multi");
         let multishell = root.join("multishell");
-        let node = multishell.join(if cfg!(windows) { "bin/node.exe" } else { "bin/node" });
+        let node = multishell.join(if cfg!(windows) {
+            "bin/node.exe"
+        } else {
+            "bin/node"
+        });
         write_file(&node);
         let search = NodeSearch {
             home: root.join("home"),
@@ -984,7 +1000,11 @@ mod tests {
         assert_eq!(search.best(), Some(node));
 
         let prefix = scratch("n-prefix");
-        let n_node = prefix.join(if cfg!(windows) { "bin/node.exe" } else { "bin/node" });
+        let n_node = prefix.join(if cfg!(windows) {
+            "bin/node.exe"
+        } else {
+            "bin/node"
+        });
         write_file(&n_node);
         let search = NodeSearch {
             home: prefix.join("home"),
@@ -999,7 +1019,11 @@ mod tests {
     #[test]
     fn best_manager_reads_user_local_bin_and_scoop_shims() {
         let root = scratch("local-bin");
-        let local = root.join(if cfg!(windows) { "home/.local/bin/node.exe" } else { "home/.local/bin/node" });
+        let local = root.join(if cfg!(windows) {
+            "home/.local/bin/node.exe"
+        } else {
+            "home/.local/bin/node"
+        });
         write_file(&local);
         let search = NodeSearch {
             home: root.join("home"),
@@ -1008,7 +1032,11 @@ mod tests {
         assert_eq!(search.best(), Some(local));
 
         let scoop_root = scratch("scoop");
-        let scoop = scoop_root.join(if cfg!(windows) { "home/scoop/shims/node.exe" } else { "home/scoop/shims/node" });
+        let scoop = scoop_root.join(if cfg!(windows) {
+            "home/scoop/shims/node.exe"
+        } else {
+            "home/scoop/shims/node"
+        });
         write_file(&scoop);
         let search = NodeSearch {
             home: scoop_root.join("home"),
@@ -1026,7 +1054,11 @@ mod tests {
         let nvm = if cfg!(windows) {
             appdata.join("nvm/v24.21.0/node.exe")
         } else {
-            if cfg!(windows) { appdata.join("nvm/v24.21.0/node.exe") } else { appdata.join("nvm/v24.21.0/bin/node") }
+            if cfg!(windows) {
+                appdata.join("nvm/v24.21.0/node.exe")
+            } else {
+                appdata.join("nvm/v24.21.0/bin/node")
+            }
         };
         write_file(&nvm);
         let search = NodeSearch {
@@ -1039,7 +1071,11 @@ mod tests {
         let fnm = if cfg!(windows) {
             local.join("fnm/node-versions/v24.21.0/installation/node.exe")
         } else {
-            if cfg!(windows) { local.join("fnm/node-versions/v24.21.0/installation/node.exe") } else { local.join("fnm/node-versions/v24.21.0/installation/bin/node") }
+            if cfg!(windows) {
+                local.join("fnm/node-versions/v24.21.0/installation/node.exe")
+            } else {
+                local.join("fnm/node-versions/v24.21.0/installation/bin/node")
+            }
         };
         write_file(&fnm);
         let search = NodeSearch {
@@ -1057,7 +1093,11 @@ mod tests {
         let node = if cfg!(windows) {
             local.join("Volta/bin/node.exe")
         } else {
-            local.join(if cfg!(windows) { "Volta/bin/node.exe" } else { "Volta/bin/node" })
+            local.join(if cfg!(windows) {
+                "Volta/bin/node.exe"
+            } else {
+                "Volta/bin/node"
+            })
         };
         write_file(&node);
         let search = NodeSearch {
@@ -1071,7 +1111,11 @@ mod tests {
     #[test]
     fn candidates_are_unique_and_ignore_missing_files() {
         let root = scratch("unique");
-        let node = root.join(if cfg!(windows) { "versions/node/v24.1.0/bin/node.exe" } else { "versions/node/v24.1.0/bin/node" });
+        let node = root.join(if cfg!(windows) {
+            "versions/node/v24.1.0/bin/node.exe"
+        } else {
+            "versions/node/v24.1.0/bin/node"
+        });
         write_file(&node);
         let search = NodeSearch {
             home: root.join("home"),
