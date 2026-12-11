@@ -379,10 +379,7 @@ pub async fn prepare_cache(
                 }
             })?;
             if !status.success() {
-                return Err(format!(
-                    "npm install failed: Invalid package spec (expected pkg, pkg@version, @scope/pkg, or @scope/pkg@version)"
-                )
-                .into());
+                return Err("npm install failed: Invalid package spec (expected pkg, pkg@version, @scope/pkg, or @scope/pkg@version)".into());
             }
 
             fs::write(&marker, b"ok\n")?;
