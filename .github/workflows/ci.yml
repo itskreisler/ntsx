@@ -85,12 +85,11 @@ jobs:
             kind: linux-n
             run_cmd: ./rust/target/release/examples/smoke
             setup: |
-              curl -fsSL https://raw.githubusercontent.com/mklement0/n-install/stable/bin/n-install | bash -s -- -y
-              export PATH="$HOME/n/bin:$PATH"
-              n latest
+              sudo npm install -g n@latest
+              sudo n latest
               node --version
               npm --version
-              echo "$HOME/n/bin" >> "$GITHUB_PATH"
+              echo "$(dirname "$(command -v node)")" >> "$GITHUB_PATH"
 
           - name: Linux nvm
             os: ubuntu-latest
