@@ -123,6 +123,7 @@ fn fnm_node_is_found_when_it_is_not_on_path() {
     assert_stdout_contains(&out, "fnm-node");
 }
 
+#[cfg(not(windows))]
 #[test]
 fn node_in_user_local_bin_is_found_when_it_is_not_on_path() {
     // `uv tool` and similar installers put executables in ~/.local/bin.
@@ -186,6 +187,7 @@ fn fnm_default_alias_is_found_without_fnm_env() {
     assert_stdout_contains(&out, "fnm-alias");
 }
 
+#[cfg(windows)]
 #[test]
 fn winget_portable_link_node_is_found() {
     let mut case = Case::new("node-winget-link");
