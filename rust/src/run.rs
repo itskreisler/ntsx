@@ -618,7 +618,16 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
 
         if is_ts {
             if let Some(ref c_dir) = custom_node_dir {
-                let npx_path = c_dir.join(if cfg!(windows) { "npx.cmd" } else { "npx" });
+                let npx_path = if cfg!(windows) {
+                    let npx_exe = c_dir.join("npx.exe");
+                    if npx_exe.is_file() {
+                        npx_exe
+                    } else {
+                        c_dir.join("npx.cmd")
+                    }
+                } else {
+                    c_dir.join("npx")
+                };
                 child_cmd = async_command(&npx_path);
                 child_args.push("-y".to_string());
                 child_args.push("tsx".to_string());

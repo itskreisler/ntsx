@@ -416,6 +416,7 @@ impl Case {
     }
 
     /// Unix-only helper for the auto-download test: a fake `curl` and `tar`.
+    #[cfg(unix)]
     pub fn install_fake_download(&mut self, version: &str) {
         let archive_dir = format!("node-v{}-{}-{}", version, node_platform(), node_arch());
         let node_source = self.dir.path.join("download-node");
@@ -436,13 +437,13 @@ impl Case {
     }
 }
 
-pub fn write_exe(dir: &Path, name: &str, unix: &str, _windows: &str) -> PathBuf {
+pub fn write_exe(dir: &Path, name: &str, _unix: &str, _windows: &str) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        fs::write(&path, format!("#!/bin/sh\n{unix}")).unwrap();
+        fs::write(&path, format!("#!/bin/sh\n{_unix}")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
@@ -454,6 +455,7 @@ pub fn write_exe(dir: &Path, name: &str, unix: &str, _windows: &str) -> PathBuf 
     }
 }
 
+#[cfg(unix)]
 pub fn node_platform() -> &'static str {
     if cfg!(target_os = "windows") {
         "win"
@@ -464,6 +466,7 @@ pub fn node_platform() -> &'static str {
     }
 }
 
+#[cfg(unix)]
 pub fn node_arch() -> &'static str {
     match std::env::consts::ARCH {
         "x86_64" => "x64",

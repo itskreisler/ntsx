@@ -191,14 +191,16 @@ async fn main() -> ExitCode {
                     break;
                 }
                 if cfg!(windows) {
-                    let cand_cmd = bin_dir.join(format!("{b}.cmd"));
-                    if cand_cmd.is_file() {
-                        found_bin = Some(cand_cmd);
-                        break;
-                    }
+                    // Prefer .exe over .cmd: nvm-windows v2 exposes global
+                    // package shims as .exe rather than .cmd.
                     let cand_exe = bin_dir.join(format!("{b}.exe"));
                     if cand_exe.is_file() {
                         found_bin = Some(cand_exe);
+                        break;
+                    }
+                    let cand_cmd = bin_dir.join(format!("{b}.cmd"));
+                    if cand_cmd.is_file() {
+                        found_bin = Some(cand_cmd);
                         break;
                     }
                 }

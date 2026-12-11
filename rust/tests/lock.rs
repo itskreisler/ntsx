@@ -115,6 +115,7 @@ fn lock_reports_a_missing_script() {
     assert_stderr_contains(&out, "Script not found");
 }
 
+#[cfg(unix)]
 #[test]
 fn lock_without_node_available_fails_instead_of_writing_a_bogus_runtime() {
     // No fake node, no manager, offline and a fake curl that fails: resolution

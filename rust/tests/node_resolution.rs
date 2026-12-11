@@ -7,6 +7,7 @@
 mod common;
 
 use common::*;
+#[cfg(unix)]
 use std::fs;
 
 fn run_node_runtime(case: &Case, extra: &[&str]) -> std::process::Output {
@@ -16,6 +17,7 @@ fn run_node_runtime(case: &Case, extra: &[&str]) -> std::process::Output {
     case.run(&args)
 }
 
+#[cfg(unix)]
 #[test]
 fn run_without_node_or_a_manager_downloads_node_automatically() {
     let mut case = Case::new("node-autodownload");
@@ -39,6 +41,7 @@ fn run_without_node_or_a_manager_downloads_node_automatically() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn an_auto_downloaded_node_is_reused_without_the_download_tools() {
     let mut case = Case::new("node-autodownload-reuse");
@@ -213,6 +216,7 @@ fn n_prefix_node_is_found_when_it_is_not_on_path() {
     assert_stdout_contains(&out, "n-node");
 }
 
+#[cfg(unix)]
 #[test]
 fn node_system_falls_back_to_auto_download_when_no_host_node_exists() {
     let mut case = Case::new("node-system-download");
@@ -224,6 +228,7 @@ fn node_system_falls_back_to_auto_download_when_no_host_node_exists() {
     assert_stdout_contains(&out, "system-fallback");
 }
 
+#[cfg(unix)]
 #[test]
 fn node_flag_errors_are_reported_clearly() {
     let mut case = Case::new("node-download-failure");

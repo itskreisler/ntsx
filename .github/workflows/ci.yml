@@ -74,7 +74,6 @@ jobs:
         include:
           - name: Linux system Node
             os: ubuntu-latest
-            shell: bash
             kind: linux-system
             run_cmd: ./rust/target/release/examples/smoke
             setup: |
@@ -83,7 +82,6 @@ jobs:
 
           - name: Linux n latest
             os: ubuntu-latest
-            shell: bash
             kind: linux-n
             run_cmd: ./rust/target/release/examples/smoke
             setup: |
@@ -96,7 +94,6 @@ jobs:
 
           - name: Linux nvm
             os: ubuntu-latest
-            shell: bash
             kind: linux-nvm
             run_cmd: ./rust/target/release/examples/smoke
             setup: |
@@ -111,7 +108,6 @@ jobs:
 
           - name: Linux fnm
             os: ubuntu-latest
-            shell: bash
             kind: linux-fnm
             run_cmd: ./rust/target/release/examples/smoke
             setup: |
@@ -126,10 +122,9 @@ jobs:
 
           - name: Windows system Node (Chocolatey)
             os: windows-latest
-            shell: pwsh
             kind: windows-choco
             run_cmd: ./rust/target/release/examples/smoke.exe
-            setup: |
+            setup_win: |
               choco install nodejs-lts -y --no-progress
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               node --version
@@ -138,10 +133,9 @@ jobs:
 
           - name: Windows system Node (winget)
             os: windows-latest
-            shell: pwsh
             kind: windows-winget
             run_cmd: ./rust/target/release/examples/smoke.exe
-            setup: |
+            setup_win: |
               winget install --id OpenJS.NodeJS.LTS -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               node --version
@@ -150,10 +144,9 @@ jobs:
 
           - name: Windows nvm
             os: windows-latest
-            shell: pwsh
             kind: windows-nvm
             run_cmd: ./rust/target/release/examples/smoke.exe
-            setup: |
+            setup_win: |
               choco install nvm -y --no-progress
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               nvm version
@@ -167,10 +160,9 @@ jobs:
 
           - name: Windows fnm
             os: windows-latest
-            shell: pwsh
             kind: windows-fnm
             run_cmd: ./rust/target/release/examples/smoke.exe
-            setup: |
+            setup_win: |
               choco install fnm -y --no-progress
               $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
               fnm env --shell powershell | Out-String | Invoke-Expression
@@ -195,10 +187,12 @@ jobs:
           cargo build --release --example smoke
         working-directory: rust
       - name: Install and select Node (${{ matrix.name }})
-        shell: ${{ matrix.shell }}
+        if: runner.os == 'Linux'
         run: ${{ matrix.setup }}
+      - name: Install and select Node (${{ matrix.name }})
+        if: runner.os == 'Windows'
+        run: ${{ matrix.setup_win }}
       - name: Smoke test (${{ matrix.name }})
-        shell: ${{ matrix.shell }}
         env:
           NTSX_SMOKE_AUTO: '1'
         run: ${{ matrix.run_cmd }}
