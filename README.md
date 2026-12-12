@@ -33,7 +33,7 @@ ntsx run --with chalk -e "import c from 'chalk'; console.log(c.green('hello worl
 
 ## What is this?
 
-`ntsx` runs a script (`.js`, `.ts`, `.tsx`, or inline code with `-e`) with **ephemeral
+`ntsx` runs a script (`.js`, `.cjs`, `.mjs`, `.ts`, or inline code with `-e`) with **ephemeral
 dependencies**: it installs them on the fly into an isolated cache (`~/.cache/ntsx`), links them
 through a temporary `node_modules`, and **restores your real `node_modules` when done**.
 
