@@ -139,20 +139,64 @@ pm2 stop api       # → the original node_modules comes back
 
 ## How it works
 
+
+```mermaid
+flowchart TD
+    A(["⚡ ntsx run --with chalk -e ..."])
+
+    A --> B["1. Hash workspace + dependencies"]
+    B --> C[("📦 ~/.cache/ntsx/workspaceHash/depsHash")]
+    C --> D{"2. Dependencies installed?"}
+
+    D -->|Yes| E["Skip npm install"]
+    D -->|No| F["Generate package.json"]
+    F --> G["npm install - isolated"]
+
+    E --> H
+    G --> H
+
+    subgraph ENV["3. Temporary environment"]
+        H["Stash node_modules (.bak)"]
+        H --> I["Symlink ephemeral node_modules"]
+    end
+
+    I --> J{"4. Select runtime"}
+
+    subgraph RUNTIME["Execution"]
+        J -->|.ts| K["tsx"]
+        J -->|.js| L["node"]
+        J -->|eval| M["tsx"]
+        J -->|--eval-runtime node| N["node"]
+    end
+
+    K --> O["Execute script"]
+    L --> O
+    M --> O
+    N --> O
+
+    O --> P["5. ALWAYS restore original node_modules"]
+    P --> Q(["✅ Done"])
+
+    classDef start fill:#2563eb,stroke:#60a5fa,color:#fff
+    classDef process fill:#172554,stroke:#3b82f6,color:#dbeafe
+    classDef decision fill:#713f12,stroke:#eab308,color:#fef3c7
+    classDef cache fill:#064e3b,stroke:#10b981,color:#d1fae5
+    classDef runtime fill:#312e81,stroke:#818cf8,color:#e0e7ff
+    classDef restore fill:#14532d,stroke:#22c55e,color:#dcfce7
+    classDef finish fill:#166534,stroke:#4ade80,color:#fff
+
+    class A start
+    class B,F,G,H,I process
+    class D,J decision
+    class C cache
+    class E,K,L,M,N,O runtime
+    class P restore
+    class Q finish
+
+    style ENV fill:#0f172a,stroke:#64748b,color:#e2e8f0
+    style RUNTIME fill:#0f172a,stroke:#818cf8,color:#e2e8f0
 ```
-ntsx run --with chalk -e "..."
-        │
-        ▼
-┌─ 1. hash the workspace + deps ────────────────┐
-│   ~/.cache/ntsx/<workspaceHash>/<depsHash>/  │
-├─ 2. already installed? ──► yes → skip npm i ─┤
-│   no → package.json + npm install (isolated)  │
-├─ 3. stash YOUR node_modules (temporary `.bak`)┤
-│   and symlink the ephemeral deps in place     │
-├─ 4. run: .ts→tsx · .js→node · eval→tsx ──────┤
-│   (or `--eval-runtime node` for plain node)   │
-└─ 5. ALWAYS restore YOUR node_modules! ────────┘
-```
+
 
 **Guaranteed integrity**: your real `node_modules` is stashed as `.ntsx-<ts>.bak`, the cache is
 symlinked in, and when the run ends (signals included) it is restored. It is never destroyed.
