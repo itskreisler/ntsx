@@ -3,7 +3,7 @@
 # ⚡ ntsx
 
 [![CI](https://github.com/itskreisler/ntsx/actions/workflows/ci.yml/badge.svg)](https://github.com/itskreisler/ntsx/actions)
-[![npm](https://img.shields.io/npm/v/@kreisler/ntsx)](https://www.npmjs.com/package/@kreisler/ntsx)
+[![Release](https://img.shields.io/github/v/release/itskreisler/ntsx)](https://github.com/itskreisler/ntsx/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](/LICENSE)
 
 **Run any Node/TS script with ephemeral dependencies — no `npm install`, no project pollution.**
@@ -349,28 +349,34 @@ Now run simply: `ntsx run script.ts`
 
 ## Install
 
-```bash
-npx -y @kreisler/ntsx --install
-```
-
-Use `--local-bin` to force `~/.local/bin` on Linux. On Windows, the installer always uses `%USERPROFILE%\\.local\\bin` and adds it to the user PATH. Linux uses `/usr/bin` when writable and otherwise falls back to `~/.local/bin`.
+Linux (detects x86_64/aarch64 and glibc/musl, then verifies the release `SHA256SUMS`):
 
 ```bash
-npx -y @kreisler/ntsx --install --local-bin
+curl -fsSL https://raw.githubusercontent.com/itskreisler/ntsx/master/install.sh | sh
 ```
 
-The npm package is a TypeScript installer only. It downloads the matching platform binary from the GitHub Release for its package version (`0.1.9`); those binaries are built and released only after the Rust tests and CI smoke tests pass — pushing a new Git tag (e.g., `git tag v0.1.9`) triggers the release workflow to build and publish the new binaries.
+The installer uses `/usr/bin` when it is writable and otherwise falls back to `~/.local/bin`. To force the per-user location (and let the installer add it to your shell profile):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/itskreisler/ntsx/master/install.sh | sh -s -- --local-bin
+```
+
+Windows 10/11 (PowerShell; installs to `%USERPROFILE%\.local\bin` and adds it to the user PATH):
+
+```powershell
+irm https://raw.githubusercontent.com/itskreisler/ntsx/master/install.ps1 | iex
+```
+
+Both installers download the matching asset from the latest GitHub Release and verify it against the published `SHA256SUMS`. Pushing a tag that matches `rust/Cargo.toml` (for example `v0.1.10`) triggers the release workflow, which builds Linux glibc (x86_64/aarch64), Linux musl (x86_64/aarch64) and Windows (x86_64/aarch64) binaries.
 
 [![skills.sh](https://skills.sh/b/itskreisler/ntsx)](https://skills.sh/itskreisler/ntsx)
 
-**After pushing a new tag:** The next `npx -y @kreisler/ntsx --install` will download the latest released version. The workflow automatically builds binaries for Linux (x86_64, aarch64) and Windows (x86_64, aarch64) and uploads them as release assets.
-
-**Requirements:** Node ≥ 26. To develop the installer from this repository, run `npm install && npm run build`; Rust/Cargo is required for the native CLI and tests.
+**Requirements:** Linux (x86_64/aarch64) or Windows 10 version 1809+ (x86_64/aarch64). Rust/Cargo is only required to build from source and run the test suite.
 
 ## Stack
 
 - Rust is the source of truth for the CLI and its tests
-- The TypeScript npm package detects the platform and installs the matching release binary
+- `install.sh` (Linux) and `install.ps1` (Windows) download and verify the matching release binary
 - Rust test suite: `cargo test --manifest-path rust/Cargo.toml`
 
 ### Tests

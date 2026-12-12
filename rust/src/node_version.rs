@@ -765,7 +765,24 @@ pub async fn download_node_release(requested: &str) -> Result<PathBuf, Box<dyn s
                 .arg(&archive_path)
                 .arg(&archive_url)
                 .status();
-            matches!(wget, Ok(s) if s.success())
+            match wget {
+                Ok(status) => status.success(),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    let _ = fs::remove_file(&archive_path);
+                    return Err(
+                        "Failed to download Node.js: neither 'curl' nor 'wget' is available in this environment.\n\
+                         Hint: install a downloader and CA certificates, for example:\n\
+                         \x20 Debian/Ubuntu: apt-get update && apt-get install -y curl ca-certificates\n\
+                         \x20 Alpine:        apk add curl ca-certificates\n\
+                         \x20 If Node.js is already installed on the host, use it directly with `--node system`."
+                            .into(),
+                    );
+                }
+                Err(err) => {
+                    let _ = fs::remove_file(&archive_path);
+                    return Err(format!("Failed to run wget: {err}").into());
+                }
+            }
         }
         Err(err) => {
             let _ = fs::remove_file(&archive_path);
@@ -775,7 +792,13 @@ pub async fn download_node_release(requested: &str) -> Result<PathBuf, Box<dyn s
 
     if !downloaded {
         let _ = fs::remove_file(&archive_path);
-        return Err(format!("Failed to download {archive_url}").into());
+        return Err(format!(
+            "Failed to download Node.js from {archive_url}.\n\
+             Hint: check network/proxy settings and that CA certificates are installed\n\
+             (Debian/Ubuntu: `apt-get install -y ca-certificates`; Alpine: `apk add ca-certificates`),\n\
+             or use an existing Node.js with `--node system`."
+        )
+        .into());
     }
 
     eprintln!("ntsx: extracting Node.js {full_version}...");

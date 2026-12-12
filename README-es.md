@@ -304,24 +304,32 @@ Y ejecutarse simplemente con: `ntsx run script.ts`
 
 ## Instalación
 
-```bash
-npx -y @kreisler/ntsx --install
-```
-
-Usa `--local-bin` para forzar `~/.local/bin` en Linux. En Windows, el instalador siempre usa `%USERPROFILE%\\.local\\bin` y agrega esa ruta al PATH del usuario. Linux usa `/usr/bin` si tiene permisos y, si no, recurre a `~/.local/bin`.
+Linux (detecta x86_64/aarch64 y glibc/musl, y verifica el `SHA256SUMS` del release):
 
 ```bash
-npx -y @kreisler/ntsx --install --local-bin
+curl -fsSL https://raw.githubusercontent.com/itskreisler/ntsx/master/install.sh | sh
 ```
 
-El paquete npm es solo un instalador TypeScript. Detecta la plataforma, descarga el binario correspondiente a la versión del paquete desde GitHub Releases y lo instala. Los binarios solo se publican después de que pasen los tests Rust y los smoke tests de CI.
+El instalador usa `/usr/bin` cuando tiene permisos y, si no, recurre a `~/.local/bin`. Para forzar la ruta del usuario (y que el instalador la añada al perfil del shell):
 
-**Requisitos:** Node ≥ 26. Para desarrollar el instalador desde este repositorio, ejecuta `npm install && npm run build`; Rust/Cargo es necesario para el CLI nativo y sus tests.
+```bash
+curl -fsSL https://raw.githubusercontent.com/itskreisler/ntsx/master/install.sh | sh -s -- --local-bin
+```
+
+Windows 10/11 (PowerShell; instala en `%USERPROFILE%\.local\bin` y añade esa ruta al PATH del usuario):
+
+```powershell
+irm https://raw.githubusercontent.com/itskreisler/ntsx/master/install.ps1 | iex
+```
+
+Ambos instaladores descargan el binario correspondiente del último GitHub Release y lo verifican contra el `SHA256SUMS` publicado. Al publicar un tag que coincida con `rust/Cargo.toml` (por ejemplo `v0.1.10`) se dispara el workflow, que compila Linux glibc (x86_64/aarch64), Linux musl (x86_64/aarch64) y Windows (x86_64/aarch64).
+
+**Requisitos:** Linux (x86_64/aarch64) o Windows 10 versión 1809+ (x86_64/aarch64). Rust/Cargo solo es necesario para compilar desde fuente y ejecutar los tests.
 
 ## Stack
 
 - Rust es la fuente de verdad del CLI y sus tests
-- El paquete npm TypeScript detecta la plataforma e instala el binario release correspondiente
+- `install.sh` (Linux) e `install.ps1` (Windows) descargan y verifican el binario release correspondiente
 - Suite Rust: `cargo test --manifest-path rust/Cargo.toml`
 
 ---

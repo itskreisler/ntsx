@@ -318,6 +318,63 @@ pub fn parse_spec(spec: &str) -> (String, String) {
     }
 }
 
+/// Turn npm's stderr into an actionable diagnosis instead of always blaming
+/// the package spec. npm exits non-zero (often 127) when the `node`
+/// interpreter itself cannot start, for example because a shared library such
+/// as `libatomic.so.1` is missing in a minimal container.
+fn explain_npm_failure(stderr: &str, code: Option<i32>) -> String {
+    let lower = stderr.to_ascii_lowercase();
+    let node_could_not_start = lower.contains("error while loading shared libraries")
+        || lower.contains("error loading shared library")
+        || lower.contains("cannot open shared object file")
+        || lower.contains("cannot open shared object");
+
+    if node_could_not_start {
+        // Both glibc and musl name the offending library as a `*.so*` token.
+        let library = stderr
+            .split_whitespace()
+            .map(|token| {
+                token.trim_matches(|c: char| {
+                    !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+                })
+            })
+            .find(|token| token.contains(".so"))
+            .filter(|token| !token.is_empty())
+            .unwrap_or("a required shared library");
+
+        let package_hint = match library.split(".so").next().unwrap_or(library) {
+            "libatomic" => "libatomic1",
+            "libstdc++" => "libstdc++6",
+            "libgcc_s" => "libgcc-s1",
+            other => other,
+        };
+
+        return format!(
+            "Hint: Node.js could not start because the shared library '{library}' is missing.\n\
+             This is common in minimal containers. Install it and retry, for example:\n\
+             \x20 Debian/Ubuntu: apt-get update && apt-get install -y {package_hint}\n\
+             \x20 Alpine:        apk add libatomic gcompat   # or the package providing {library}\n\
+             \x20 If Node.js is already installed on the host, use it directly with `--node system`."
+        );
+    }
+
+    if code == Some(127) {
+        return "Hint: the npm command could not be executed (exit code 127). Check that Node.js and npm are installed and that `node --version` works in this environment.".to_string();
+    }
+
+    let detail = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .next_back()
+        .unwrap_or("npm did not print any error details");
+
+    format!(
+        "Hint: npm reported: {detail}\n\
+         Verify the package name/version and that Node.js runs correctly (`node --version`)."
+    )
+}
+
 pub async fn prepare_cache(
     with_list: &[String],
     target_dir: &Path,
@@ -371,15 +428,37 @@ pub async fn prepare_cache(
                 npm_cmd.arg(extra);
             }
 
-            let status = npm_cmd.status().map_err(|e| {
+            let output = npm_cmd.output().map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
                     "Node.js is not installed or not found on PATH. Recommendation: run with '--node 26.15.0' to download the latest LTS version automatically.".to_string()
                 } else {
                     format!("Failed to execute npm: {e}")
                 }
             })?;
-            if !status.success() {
-                return Err("npm install failed: Invalid package spec (expected pkg, pkg@version, @scope/pkg, or @scope/pkg@version)".into());
+
+            // npm writes to both streams. Re-emit its output so the user keeps
+            // seeing exactly what npm printed, even though we capture it to be
+            // able to explain failures.
+            io::stdout().write_all(&output.stdout)?;
+            io::stderr().write_all(&output.stderr)?;
+
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let code = output.status.code();
+                let code_display = code
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| "terminated by signal".to_string());
+                let specs = if with_list.is_empty() {
+                    "npm arguments".to_string()
+                } else {
+                    with_list.join(", ")
+                };
+
+                return Err(format!(
+                    "npm install failed (exit code {code_display}) for: {specs}\n{}",
+                    explain_npm_failure(&stderr, code)
+                )
+                .into());
             }
 
             fs::write(&marker, b"ok\n")?;
@@ -415,6 +494,31 @@ pub async fn prepare_cache(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn npm_failure_explains_a_missing_shared_library() {
+        let hint = explain_npm_failure(
+            "node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory\n",
+            Some(127),
+        );
+        assert!(hint.contains("libatomic.so.1"));
+        assert!(hint.contains("libatomic1"));
+        assert!(hint.contains("apt-get"));
+        assert!(!hint.contains("Invalid package spec"));
+    }
+
+    #[test]
+    fn npm_failure_includes_the_last_reported_error() {
+        let hint = explain_npm_failure("npm ERR! 404 Not Found\n", Some(1));
+        assert!(hint.contains("404 Not Found"));
+        assert!(hint.contains("node --version"));
+    }
+
+    #[test]
+    fn npm_failure_without_details_is_still_actionable() {
+        let hint = explain_npm_failure("", Some(1));
+        assert!(hint.contains("npm did not print any error details"));
+    }
 
     #[test]
     fn formats_bytes_at_each_unit() {

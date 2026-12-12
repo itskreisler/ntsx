@@ -32,8 +32,25 @@ A snippet, a scraper, a throwaway API, a QR in your terminal... **without ever t
 
 ## Installation
 
+Install the standalone binary first.
+
+Linux (detects x86_64/aarch64 and glibc/musl):
+
 ```bash
-# Install the skill (one-time)
+curl -fsSL https://raw.githubusercontent.com/itskreisler/ntsx/master/install.sh | sh
+# without root:
+curl -fsSL https://raw.githubusercontent.com/itskreisler/ntsx/master/install.sh | sh -s -- --local-bin
+```
+
+Windows 10/11 (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/itskreisler/ntsx/master/install.ps1 | iex
+```
+
+Then install the skill (one-time):
+
+```bash
 npx skills add itskreisler/ntsx --skill ntsx
 
 # Or globally
@@ -188,12 +205,12 @@ ntsx/
 │   └── ntsx/
 │       └── SKILL.md          ← This file
 │           └── Minimal frontmatter + usage instructions
-├── src/
-│   └── index.ts              ← TypeScript installer
 ├── rust/
-│   └── src/                  ← Rust source code
-│       └── main.rs           ← Entry point
-├── package.json              ← npm package (version 0.1.9)
+│   ├── src/                  ← Rust source code
+│   │   └── main.rs           ← Entry point
+│   └── Cargo.toml            ← Version source of truth (0.1.10)
+├── install.sh                ← Linux installer (glibc/musl, x86_64/aarch64)
+├── install.ps1               ← Windows installer (x86_64/aarch64)
 └── README.md                 ← Full documentation
 ```
 
@@ -201,7 +218,7 @@ ntsx/
 
 When an agent sees `<skill>ntsx</skill>`, it knows to:
 
-1. **Locate the binary** - Uses the `ntsx` binary installed by the skill (Rust compiled, v0.1.9)
+1. **Locate the binary** - Uses the `ntsx` binary installed by `install.sh`/`install.ps1` (Rust compiled, v0.1.10)
 2. **Execute runner commands** - `ntsx run --with <deps>` or `ntsx run -e "<code>"`
 3. **Handle platform differences** - Automatically detects Windows vs Linux/macOS
 4. **Manage cache** - Uses `~/.cache/ntsx/` for dependency caching
@@ -238,19 +255,18 @@ run --with axios --with jsdom examples/scrape.ts https://example.com
 
 ## 📦 Version Information
 
-- **Package version**: `0.1.9` (defined in `package.json` and `Cargo.toml`)
-- **Binary**: Compiled Rust release, cross-platform (Linux x86_64/aarch64, Windows x86_64/aarch64)
-- **Release workflow**: Pushed via Git tag `v0.1.9` → GitHub Actions builds and publishes
-- ** npm package**: `@kreisler/ntsx` — installer that downloads matching platform binary from GitHub Releases
+- **Version**: `0.1.10` (defined in `rust/Cargo.toml`)
+- **Binary**: Compiled Rust release, cross-platform (Linux glibc/musl x86_64/aarch64, Windows x86_64/aarch64)
+- **Release workflow**: Pushed via Git tag `v0.1.10` → GitHub Actions builds and publishes
+- **Installers**: `install.sh` (Linux) and `install.ps1` (Windows) download the matching binary from GitHub Releases and verify `SHA256SUMS`
 
 ## 🛠️ Development (if modifying skill)
 
 To update this skill from the repository:
 
 ```bash
-npm install && npm run build
-# Rust/Cargo required for native CLI and tests
 cargo test --manifest-path rust/Cargo.toml
+bash rust/build.sh
 ```
 
 Changes to `SKILL.md` are auto-detected by skills.sh CLI on next install.

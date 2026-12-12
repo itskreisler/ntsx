@@ -44,11 +44,15 @@ HOST_PLATFORM="linux-x86_64"
 if [[ "$HOST_TARGET" == *"aarch64"* ]]; then
     if [[ "$HOST_TARGET" == *"windows"* ]]; then
         HOST_PLATFORM="windows-aarch64"
+    elif [[ "$HOST_TARGET" == *"musl"* ]]; then
+        HOST_PLATFORM="linux-aarch64-musl"
     else
         HOST_PLATFORM="linux-aarch64"
     fi
 elif [[ "$HOST_TARGET" == *"windows"* ]]; then
     HOST_PLATFORM="windows-x86_64"
+elif [[ "$HOST_TARGET" == *"musl"* ]]; then
+    HOST_PLATFORM="linux-x86_64-musl"
 fi
 
 mkdir -p "$BIN/$HOST_PLATFORM"
@@ -57,6 +61,9 @@ cp "$ROOT/target/release/ntsx" "$BIN/$HOST_PLATFORM/ntsx" 2>/dev/null || cp "$RO
 # Build target binaries with available cross-linkers
 build "x86_64-unknown-linux-gnu" "linux-x86_64" "" "x86_64-linux-gnu-gcc"
 build "aarch64-unknown-linux-gnu" "linux-aarch64" "" "aarch64-linux-gnu-gcc"
+# Static musl builds for Alpine and other musl-based distributions.
+build "x86_64-unknown-linux-musl" "linux-x86_64-musl" "" "musl-gcc"
+build "aarch64-unknown-linux-musl" "linux-aarch64-musl" "" "aarch64-linux-musl-gcc"
 build "x86_64-pc-windows-gnu" "windows-x86_64" ".exe" "x86_64-w64-mingw32-gcc"
 build "aarch64-pc-windows-gnullvm" "windows-aarch64" ".exe" ""
 

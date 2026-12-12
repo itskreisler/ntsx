@@ -354,7 +354,7 @@ fn run_npm_failure_is_reported_as_install_failure() {
     let out = case.run(&["run", "--with", "missing-pkg", "-e", "1"]);
     assert_failure(&out);
     assert_stderr_contains(&out, "npm install failed");
-    assert_stderr_contains(&out, "Invalid package spec");
+    assert_stderr_contains(&out, "404 Not Found");
 }
 
 #[test]

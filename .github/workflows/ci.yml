@@ -14,19 +14,31 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  installer:
-    name: TypeScript installer
+  installers:
+    name: Installer scripts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.15.0
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run typecheck
-      - run: npm run build
-      - run: node dist/ntsx.js --help
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+      - name: Shell syntax
+        run: sh -n install.sh
+      - name: ShellCheck
+        run: shellcheck install.sh
+      - name: Parse PowerShell installer
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'install.ps1'), [ref]$tokens, [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
 
   # Rust implementation: unit tests + integration tests. The integration suite
   # installs fake node/npm/npx/tsx shims and isolates HOME/USERPROFILE/APPDATA,
