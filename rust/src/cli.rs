@@ -13,7 +13,11 @@ Examples:
   USER_ID=12345 
   ntsx run --tsx-args \"--env-file=.env\" -e \"import { loadEnvFile } from 'node:process';loadEnvFile();console.log(process.env.USER_ID);\"
   ntsx run --tsx-args \"--env-file=.env\" --tsx-args \"--tsconfig=./path/to/tsconfig.custom.json\" ./file.ts
-  ntsx run --node-args \"--env-file=.env\" -e \"import { loadEnvFile } from 'node:process';loadEnvFile();console.log(process.env.USER_ID);\"  
+  ntsx run --node-args \"--env-file=.env\" -e \"import { loadEnvFile } from 'node:process';loadEnvFile();console.log(process.env.USER_ID);\"
+  # Bun runtime
+  ntsx run --er bun -e \"console.log(Bun.version)\"
+  ntsx run --bun 1.2.3 --with zod app.ts
+  ntsx run --er bun --bun-args \"check\" app.ts
 
 Dependencies are installed to ~/.cache/ntsx and linked via a node_modules symlink.
 "
@@ -47,6 +51,22 @@ pub struct LockArgs {
     /// Pin Node version.
     #[arg(long)]
     pub node: Option<String>,
+
+    /// Pin Bun version (downloads if missing). Implies Bun runtime for lock resolution.
+    #[arg(long, num_args = 0..=1, default_missing_value = "latest", value_name = "VERSION")]
+    pub bun: Option<String>,
+
+    /// Runtime used to resolve/record lock metadata. Alias: --er
+    #[arg(long = "eval-runtime", visible_alias = "er", value_parser = ["tsx", "node", "bun"], default_value = "tsx")]
+    pub eval_runtime: String,
+
+    /// Flags forwarded to bun install when --er bun/--bun is used.
+    #[arg(long = "bun-args", allow_hyphen_values = true)]
+    pub bun_args: Vec<String>,
+
+    /// Flags forwarded to npm install when Node runtime is used.
+    #[arg(long = "npm-args", allow_hyphen_values = true)]
+    pub npm_args: Vec<String>,
 
     /// Script file path.
     pub script: String,
@@ -91,13 +111,19 @@ pub struct RunArgs {
     #[arg(short = 'e', long = "eval")]
     pub eval: Option<String>,
 
-    /// Runtime for inline eval.
+    /// Runtime for inline eval / script execution. Alias: --er
     #[arg(
         long = "eval-runtime",
-        value_parser = ["tsx", "node"],
+        visible_alias = "er",
+        value_parser = ["tsx", "node", "bun"],
         default_value = "tsx"
     )]
     pub eval_runtime: String,
+
+    /// Pin Bun version (downloads if missing). Implies Bun runtime.
+    /// Examples: --bun, --bun 1.2.3, --bun=latest
+    #[arg(long, num_args = 0..=1, default_missing_value = "latest", value_name = "VERSION")]
+    pub bun: Option<String>,
 
     /// Flags forwarded to tsx.
     #[arg(long = "tsx-args", allow_hyphen_values = true)]
@@ -110,6 +136,11 @@ pub struct RunArgs {
     /// Flags forwarded to npm.
     #[arg(long = "npm-args", allow_hyphen_values = true)]
     pub npm_args: Vec<String>,
+
+    /// Flags forwarded to bun (install/run). Repeatable.
+    /// Also useful for Bun subcommands: --bun-args "check" / "lint" / "fmt"
+    #[arg(long = "bun-args", allow_hyphen_values = true)]
+    pub bun_args: Vec<String>,
 
     /// Show internal steps.
     #[arg(short = 'd', long)]

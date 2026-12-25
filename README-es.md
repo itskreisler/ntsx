@@ -187,7 +187,9 @@ usan Node.
 |--------|-------------|
 | `-w, --with <pkg>` | Agrega una dependencia efímera; se puede repetir |
 | `-e, --eval <code>` | Ejecuta código inline en vez de un archivo |
-| `--eval-runtime <tsx\|node>` | Runtime para el código inline; por defecto `tsx` |
+| `--eval-runtime <tsx\|node\|bun>`, `--er` | Runtime para inline/script; por defecto `tsx` |
+| `--bun [version]` | Usa Bun (implica `--er bun`). Opcionalmente fija/descarga versión (`--bun`, `--bun 1.2.3`, `--bun latest`) |
+| `--bun-args <flags>` | Reenvía flags/subcomandos a Bun (install/run/check/lint/fmt/...). Repetible |
 | `--tsx-args <flags>` | Pasa flags a `tsx`; se puede repetir |
 | `--node-args <flags>` | Pasa flags a Node; se puede repetir |
 | `--npm-args <flags>` | Pasa flags a `npm install`; se puede repetir |
@@ -205,6 +207,22 @@ ntsx run --with chalk -w zod -e "import c from 'chalk'; console.log(c.green('hol
 # Eval con alias largo; tsx es el runtime predeterminado
 ntsx run --eval "console.log('hola')"
 ntsx run --eval-runtime tsx -e "const x: number = 1; console.log(x)"
+
+# Usar Bun (TS/JS nativo). --er es alias de --eval-runtime
+ntsx run --er bun -e "console.log(Bun.version)"
+ntsx run --bun -e "console.log('bun runtime')"
+ntsx run --bun 1.2.3 -e "console.log(Bun.version)"   # descarga/fija versión de Bun
+
+# Si ya descargaste una versión de Bun antes, `--er bun` reutiliza la más reciente en caché
+ntsx run --er bun app.ts
+
+# Con --with en Bun, ntsx usa el instalador propio de Bun (bun install)
+ntsx run --er bun --with zod -e "import {z} from 'zod'; console.log(z.string().parse('ok'))"
+
+# Comandos nativos de Bun (check/lint/fmt/test/...)
+ntsx run --er bun --bun-args "check" app.ts
+ntsx run --er bun --bun-args "lint" .
+ntsx run --er bun --bun-args "fmt" .
 
 # Usar Node nativo y pasarle flags
 ntsx run --eval-runtime node --node-args "--trace-warnings --no-warnings" \
@@ -232,15 +250,15 @@ ntsx run --debug -e "console.log('depuración activa')"
 ### `ntsx lock`
 
 Genera `<script>.lock` junto al script. `--with`/`-w` se puede repetir para registrar
-dependencias; `--node` fija la versión de Node registrada en el lockfile.
+dependencias; `--node` fija la versión de Node, y `--bun` / `--er bun` seleccionan Bun para instalar y registrar metadata.
 
 ```bash
 ntsx lock --node 26.15.0 --with chalk -w zod app.js
+ntsx lock --er bun --with zod app.ts
 # Lockfile generated at app.js.lock
 ```
 
-También se pueden leer dependencias y versión de Node desde los metadatos del script. La opción
-`--node` de la línea de comandos tiene prioridad.
+También se pueden leer dependencias, runtime y versión desde los metadatos del script (`@runtime {node|tsx|bun}`). Las opciones de la línea de comandos (`--node`, `--bun`, `--er`) tienen prioridad.
 
 ### `ntsx tool`
 

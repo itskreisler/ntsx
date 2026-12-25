@@ -3,6 +3,7 @@ mod cli;
 mod config;
 mod node_version;
 mod run;
+mod runtime;
 
 use clap::Parser;
 use cli::{CacheCommand, Cli, Command as CliCommand, ToolCommand};
@@ -23,12 +24,37 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     match cli.command {
-        CliCommand::Run(args) => {
+        CliCommand::Run(mut args) => {
+            // Heuristic: `--bun script.ts` may be parsed as bun_version=script.ts because --bun takes optional value.
+            // If bun_version looks like an existing script path and no script was provided, reinterpret it.
+            if args.script.is_none() && args.eval.is_none() {
+                if let Some(ref bv) = args.bun.clone() {
+                    let looks_like_version = bv.eq_ignore_ascii_case("latest")
+                        || bv.eq_ignore_ascii_case("system")
+                        || bv.eq_ignore_ascii_case("current")
+                        || bv
+                            .chars()
+                            .next()
+                            .map(|c| c.is_ascii_digit())
+                            .unwrap_or(false)
+                        || bv.starts_with('v');
+                    let p = Path::new(bv);
+                    if !looks_like_version && p.exists() {
+                        args.script = Some(bv.clone());
+                        args.bun = Some("latest".to_string());
+                    }
+                }
+            }
+
             let is_eval = args.eval.is_some();
-            let effective_script_args = if is_eval && args.script.is_some() {
-                let mut vec = vec![args.script.clone().unwrap()];
-                vec.extend(args.script_args);
-                vec
+            let effective_script_args = if is_eval {
+                if let Some(script) = args.script.clone() {
+                    let mut vec = vec![script];
+                    vec.extend(args.script_args);
+                    vec
+                } else {
+                    args.script_args
+                }
             } else {
                 args.script_args
             };
@@ -43,7 +69,9 @@ async fn main() -> ExitCode {
                 tsx_args: args.tsx_args,
                 node_args: args.node_args,
                 npm_args: args.npm_args,
+                bun_args: args.bun_args,
                 node_version: args.node,
+                bun_version: args.bun,
                 debug: args.debug,
             };
             match run::run(opts).await {
@@ -54,7 +82,25 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        CliCommand::Lock(args) => {
+        CliCommand::Lock(mut args) => {
+            // Heuristic: `--bun script.ts` may be parsed as bun version because --bun takes optional value.
+            if let Some(ref bv) = args.bun.clone() {
+                let looks_like_version = bv.eq_ignore_ascii_case("latest")
+                    || bv.eq_ignore_ascii_case("system")
+                    || bv.eq_ignore_ascii_case("current")
+                    || bv
+                        .chars()
+                        .next()
+                        .map(|c| c.is_ascii_digit())
+                        .unwrap_or(false)
+                    || bv.starts_with('v');
+                let p = Path::new(bv);
+                if !looks_like_version && p.exists() && !Path::new(&args.script).exists() {
+                    args.script = bv.clone();
+                    args.bun = Some("latest".to_string());
+                }
+            }
+
             if !Path::new(&args.script).is_file() {
                 eprintln!("ntsx: ERROR: Script not found: {}", args.script);
                 return ExitCode::from(1);
@@ -66,28 +112,70 @@ async fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
-            let effective_node = args.node.or(meta.node);
-            let node_bin = match node_version::resolve_node_binary(effective_node.as_deref()).await
-            {
-                Ok(bin) => bin,
+            let selection = match runtime::select_runtime(
+                &args.eval_runtime,
+                args.bun.as_deref(),
+                args.node.as_deref(),
+                meta.runtime.as_deref(),
+            ) {
+                Ok(s) => s,
                 Err(err) => {
                     eprintln!("ntsx: ERROR: {err}");
                     return ExitCode::from(1);
                 }
             };
-            if let Some(parent) = node_bin.parent() {
-                let path_env = std::env::var("PATH").unwrap_or_default();
-                let path_sep = if cfg!(windows) { ";" } else { ":" };
-                std::env::set_var("PATH", format!("{}{path_sep}{path_env}", parent.display()));
-            }
-            match run::generate_lockfile(&args.script, &args.with, Some(&node_bin)).await {
+
+            let (node_bin, bun_bin, runtime_name, install_args): (
+                Option<std::path::PathBuf>,
+                Option<std::path::PathBuf>,
+                &str,
+                Vec<String>,
+            ) = if selection.is_bun() {
+                let bun = match runtime::resolve_bun_binary(selection.requested_version.as_deref())
+                    .await
+                {
+                    Ok(b) => b,
+                    Err(err) => {
+                        eprintln!("ntsx: ERROR: {err}");
+                        return ExitCode::from(1);
+                    }
+                };
+                (None, Some(bun), "bun", args.bun_args.clone())
+            } else {
+                let effective_node = args.node.clone().or(meta.node.clone());
+                let node_bin =
+                    match node_version::resolve_node_binary(effective_node.as_deref()).await {
+                        Ok(bin) => bin,
+                        Err(err) => {
+                            eprintln!("ntsx: ERROR: {err}");
+                            return ExitCode::from(1);
+                        }
+                    };
+                if let Some(parent) = node_bin.parent() {
+                    let path_env = std::env::var("PATH").unwrap_or_default();
+                    let path_sep = if cfg!(windows) { ";" } else { ":" };
+                    std::env::set_var("PATH", format!("{}{path_sep}{path_env}", parent.display()));
+                }
+                (Some(node_bin), None, "node", args.npm_args.clone())
+            };
+
+            match run::generate_lockfile_with_runtime(
+                &args.script,
+                &args.with,
+                node_bin.as_deref(),
+                bun_bin.as_deref(),
+                runtime_name,
+                &install_args,
+            )
+            .await
+            {
                 Ok(lock_path) => {
                     println!("Lockfile generated at {lock_path}");
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
                     eprintln!("ntsx: ERROR: {err}");
-                    ExitCode::from(1)
+                    return ExitCode::from(1);
                 }
             }
         }

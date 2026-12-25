@@ -1,4 +1,4 @@
-use crate::cache::{parse_spec, prepare_cache, restore_node_modules, StashKind};
+use crate::cache::{parse_spec, restore_node_modules, StashKind};
 use crate::node_version::resolve_node_binary;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 use tokio::process::Command as AsyncCommand;
 
+pub use crate::runtime::RuntimeKind;
+
 pub struct RunOptions {
     pub with_list: Vec<String>,
     pub script: Option<String>,
@@ -18,7 +20,9 @@ pub struct RunOptions {
     pub tsx_args: Vec<String>,
     pub node_args: Vec<String>,
     pub npm_args: Vec<String>,
+    pub bun_args: Vec<String>,
     pub node_version: Option<String>,
+    pub bun_version: Option<String>,
     pub debug: bool,
 }
 
@@ -214,9 +218,9 @@ pub fn parse_metadata_string(content: &str) -> Result<ScriptMetadata, String> {
             if let (Some(start), Some(end)) = (after.find('{'), after.find('}')) {
                 if end > start {
                     let rt = after[start + 1..end].trim().to_lowercase();
-                    if rt != "node" && rt != "tsx" {
+                    if rt != "node" && rt != "tsx" && rt != "bun" {
                         return Err(format!(
-                            "Invalid @runtime value: '{rt}'. Allowed values are 'node' or 'tsx'."
+                            "Invalid @runtime value: '{rt}'. Allowed values are 'node', 'tsx', or 'bun'."
                         ));
                     }
                     if let Some(ref existing) = runtime {
@@ -239,10 +243,13 @@ pub fn parse_metadata_string(content: &str) -> Result<ScriptMetadata, String> {
     })
 }
 
-pub async fn generate_lockfile(
+pub async fn generate_lockfile_with_runtime(
     script_path_str: &str,
     with_list: &[String],
     node_bin: Option<&Path>,
+    bun_bin: Option<&Path>,
+    runtime_name: &str,
+    install_args: &[String],
 ) -> Result<String, Box<dyn std::error::Error>> {
     let script_path = PathBuf::from(script_path_str);
     let abs_script = fs::canonicalize(&script_path)
@@ -271,8 +278,28 @@ pub async fn generate_lockfile(
     let installed_node_modules = target_dir.join("node_modules");
     let mut dependencies = BTreeMap::new();
 
+    let use_bun = runtime_name.eq_ignore_ascii_case("bun");
+
     if !combined_specs.is_empty() {
-        let stash = prepare_cache(&combined_specs, &target_dir, &[], false).await?;
+        let stash = if use_bun {
+            crate::cache::prepare_cache_with_pm(
+                &combined_specs,
+                &target_dir,
+                install_args,
+                crate::cache::PackageManager::Bun,
+                bun_bin,
+            )
+            .await?
+        } else {
+            crate::cache::prepare_cache_with_pm(
+                &combined_specs,
+                &target_dir,
+                install_args,
+                crate::cache::PackageManager::Npm,
+                None,
+            )
+            .await?
+        };
 
         for spec in &combined_specs {
             let (pkg_name, _) = parse_spec(spec);
@@ -309,19 +336,43 @@ pub async fn generate_lockfile(
         restore_node_modules(&installed_node_modules, stash).await?;
     }
 
-    let default_node = PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" });
-    let node_path = node_bin.map(Path::to_path_buf).unwrap_or(default_node);
-    let node_output = std_command(&node_path).arg("--version").output()?;
-    if !node_output.status.success() {
-        return Err(format!("Node.js version command failed with {}", node_output.status).into());
-    }
-    let node_ver = String::from_utf8_lossy(&node_output.stdout)
-        .trim()
-        .trim_start_matches('v')
-        .to_string();
-    if node_ver.is_empty() {
-        return Err("Node.js version command returned no version".into());
-    }
+    let (rt_name, rt_version) = if use_bun {
+        let bun_path = bun_bin
+            .map(PathBuf::from)
+            .or_else(crate::runtime::which_bun)
+            .ok_or_else(|| {
+                "Bun runtime requested for lockfile but bun binary was not found".to_string()
+            })?;
+        let out = std_command(&bun_path).arg("--version").output()?;
+        if !out.status.success() {
+            return Err(format!("Bun version command failed with {}", out.status).into());
+        }
+        let ver = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .trim_start_matches('v')
+            .to_string();
+        if ver.is_empty() {
+            return Err("Bun version command returned no version".into());
+        }
+        ("bun".to_string(), ver)
+    } else {
+        let default_node = PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" });
+        let node_path = node_bin.map(Path::to_path_buf).unwrap_or(default_node);
+        let node_output = std_command(&node_path).arg("--version").output()?;
+        if !node_output.status.success() {
+            return Err(
+                format!("Node.js version command failed with {}", node_output.status).into(),
+            );
+        }
+        let node_ver = String::from_utf8_lossy(&node_output.stdout)
+            .trim()
+            .trim_start_matches('v')
+            .to_string();
+        if node_ver.is_empty() {
+            return Err("Node.js version command returned no version".into());
+        }
+        ("node".to_string(), node_ver)
+    };
 
     let lock_data = LockfileData {
         version: 1,
@@ -329,8 +380,8 @@ pub async fn generate_lockfile(
             .file_name()
             .map(|n| n.to_string_lossy().to_string()),
         runtime: LockfileRuntime {
-            name: "node".to_string(),
-            version: node_ver,
+            name: rt_name,
+            version: rt_version,
         },
         dependencies,
     };
@@ -483,24 +534,64 @@ pub fn which(bin: &str) -> Option<PathBuf> {
     None
 }
 
+fn bun_args_request_subcommand(bun_args: &[String]) -> bool {
+    let split = split_args(bun_args);
+    match split.first().map(|s| s.as_str()) {
+        Some(s) if s.starts_with('-') => false,
+        Some(_) => true, // any bun subcommand/token (check/lint/fmt/test/run/etc.)
+        None => false,
+    }
+}
+
 pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
     let is_eval = opts.eval_code.is_some();
-    if !is_eval && (opts.script.is_none() || opts.script.as_deref() == Some("")) {
+    let wants_bun_subcommand = (opts.eval_runtime.eq_ignore_ascii_case("bun")
+        || opts.bun_version.is_some())
+        && bun_args_request_subcommand(&opts.bun_args);
+    let wants_bun_passthrough = (opts.eval_runtime.eq_ignore_ascii_case("bun")
+        || opts.bun_version.is_some())
+        && !opts.bun_args.is_empty();
+    if !is_eval
+        && (opts.script.is_none() || opts.script.as_deref() == Some(""))
+        && !wants_bun_subcommand
+        && !wants_bun_passthrough
+    {
         return Err("A script path or --eval code is required".into());
     }
 
+    let mut bun_subcommand_mode = wants_bun_subcommand;
+    let _ = &mut bun_subcommand_mode;
     let script_path = if is_eval {
         None
+    } else if let Some(s) = opts.script.as_ref() {
+        match fs::canonicalize(s) {
+            Ok(abs) => {
+                let path_str = abs.to_string_lossy().to_string();
+                let clean_path = if cfg!(windows) && path_str.starts_with(r"\\?\") {
+                    PathBuf::from(&path_str[4..])
+                } else {
+                    abs
+                };
+                Some(clean_path)
+            }
+            Err(_) => {
+                // If bun runtime is requested and the "script" is actually a bun subcommand (e.g. fmt/check/lint),
+                // treat it as a bun subcommand invocation.
+                let is_bun =
+                    opts.eval_runtime.eq_ignore_ascii_case("bun") || opts.bun_version.is_some();
+                // If runtime is bun and the "script" token is not a file, treat it as a bun subcommand/arg
+                // (e.g. `ntsx run --er bun fmt .`, `ntsx run --er bun check app.ts`).
+                let looks_like_bun_cmd = !s.starts_with('-');
+                if is_bun && looks_like_bun_cmd {
+                    bun_subcommand_mode = true;
+                    None
+                } else {
+                    return Err(format!("Script not found: {s}").into());
+                }
+            }
+        }
     } else {
-        let s = opts.script.as_ref().unwrap();
-        let abs = fs::canonicalize(s).map_err(|_| format!("Script not found: {s}"))?;
-        let path_str = abs.to_string_lossy().to_string();
-        let clean_path = if cfg!(windows) && path_str.starts_with(r"\\?\") {
-            PathBuf::from(&path_str[4..])
-        } else {
-            abs
-        };
-        Some(clean_path)
+        None
     };
 
     let target_dir = script_path
@@ -517,7 +608,7 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
         (Vec::new(), None, None)
     };
 
-    let effective_node_version = opts.node_version.or(metadata_node);
+    let effective_node_version = opts.node_version.clone().or(metadata_node.clone());
 
     let locked_deps = if let Some(ref sp) = script_path {
         if let Some(lock) = read_lockfile(sp) {
@@ -536,24 +627,45 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
     for dep in locked_deps
         .into_iter()
         .chain(metadata_deps)
-        .chain(opts.with_list)
+        .chain(opts.with_list.clone())
     {
         if !effective_with_list.contains(&dep) {
             effective_with_list.push(dep);
         }
     }
 
-    let node_bin = resolve_node_binary(effective_node_version.as_deref()).await?;
-    let actual_node_bin = if node_bin.as_os_str() == "node" {
-        which("node").unwrap_or(node_bin)
-    } else {
-        node_bin
-    };
+    // Select runtime (bun/node/tsx). --bun implies bun. --er/--eval-runtime selects runtime.
+    // Preserve legacy behavior: metadata runtime only forces tsx/node choice when user didn't explicitly pick bun.
+    let effective_metadata_runtime = metadata_runtime.clone();
+    let selection = crate::runtime::select_runtime(
+        &opts.eval_runtime,
+        opts.bun_version.as_deref(),
+        opts.node_version.as_deref(),
+        effective_metadata_runtime.as_deref(),
+    )?;
 
-    let custom_node_dir = if actual_node_bin.as_os_str() != "node" {
-        actual_node_bin.parent().map(|p| p.to_path_buf())
+    // Resolve runtime binaries.
+    let (actual_node_bin, custom_node_dir, actual_bun_bin) = if selection.is_bun() {
+        let bun_bin =
+            crate::runtime::resolve_bun_binary(selection.requested_version.as_deref()).await?;
+        (
+            PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" }),
+            None,
+            Some(bun_bin),
+        )
     } else {
-        None
+        let node_bin = resolve_node_binary(effective_node_version.as_deref()).await?;
+        let actual_node_bin = if node_bin.as_os_str() == "node" {
+            which("node").unwrap_or(node_bin)
+        } else {
+            node_bin
+        };
+        let custom_node_dir = if actual_node_bin.as_os_str() != "node" {
+            actual_node_bin.parent().map(|p| p.to_path_buf())
+        } else {
+            None
+        };
+        (actual_node_bin, custom_node_dir, None)
     };
 
     if let Some(c_dir) = &custom_node_dir {
@@ -562,6 +674,13 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
         let new_path = format!("{}{path_sep}{path_env}", c_dir.display());
         env::set_var("PATH", &new_path);
     }
+    if let Some(ref bun_bin) = actual_bun_bin {
+        if let Some(parent) = bun_bin.parent() {
+            let path_env = env::var("PATH").unwrap_or_default();
+            let path_sep = if cfg!(windows) { ";" } else { ":" };
+            env::set_var("PATH", format!("{}{path_sep}{path_env}", parent.display()));
+        }
+    }
 
     let mut _guard = CleanupGuard {
         target_node_modules: target_dir.join("node_modules"),
@@ -569,11 +688,22 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
     };
 
     if !effective_with_list.is_empty() {
-        let s = prepare_cache(
+        let pm = if selection.is_bun() {
+            crate::cache::PackageManager::Bun
+        } else {
+            crate::cache::PackageManager::Npm
+        };
+        let install_args: &Vec<String> = if selection.is_bun() {
+            &opts.bun_args
+        } else {
+            &opts.npm_args
+        };
+        let s = crate::cache::prepare_cache_with_pm(
             &effective_with_list,
             &target_dir,
-            &opts.npm_args,
-            opts.debug,
+            install_args,
+            pm,
+            actual_bun_bin.as_deref(),
         )
         .await?;
         _guard.stash = Some(s);
@@ -592,18 +722,31 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
             }
         }
 
-        let is_ts = if let Some(ref rt) = metadata_runtime {
-            rt == "tsx"
-        } else if let Some(ref sp) = script_path {
-            is_ts_file(&sp.to_string_lossy())
-        } else {
-            opts.eval_runtime == "tsx"
+        let runtime_kind = selection.kind;
+        let is_ts = match runtime_kind {
+            RuntimeKind::Bun => true, // bun handles TS/JS natively
+            RuntimeKind::Tsx => {
+                // Preserve legacy behavior: for scripts, only use TSX path for TS files (or explicit metadata tsx).
+                // For eval, --eval-runtime default is tsx so TSX is used.
+                if let Some(ref rt) = metadata_runtime {
+                    rt.eq_ignore_ascii_case("tsx") || rt.eq_ignore_ascii_case("bun")
+                } else if let Some(ref sp) = script_path {
+                    is_ts_file(&sp.to_string_lossy())
+                } else {
+                    true // eval mode: default tsx
+                }
+            }
+            RuntimeKind::Node => {
+                // Explicit node runtime: run with node. (TS files may fail, same as before.)
+                false
+            }
         };
 
         dev_log(
             opts.debug,
             &format!("is_eval: {}, script_path: {:?}", is_eval, script_path),
         );
+        dev_log(opts.debug, &format!("runtime: {:?}", runtime_kind));
         dev_log(opts.debug, &format!("is_ts: {}", is_ts));
         dev_log(
             opts.debug,
@@ -618,7 +761,59 @@ pub async fn run(opts: RunOptions) -> Result<i32, Box<dyn std::error::Error>> {
         let mut child_cmd;
         let mut child_args: Vec<String> = Vec::new();
 
-        if is_ts {
+        if runtime_kind == RuntimeKind::Bun {
+            let bun_bin = actual_bun_bin.clone().ok_or_else(|| {
+                "Internal error: bun runtime selected but bun binary not resolved".to_string()
+            })?;
+            child_cmd = async_command(&bun_bin);
+
+            let bun_args_split = split_args(&opts.bun_args);
+            let first_bun_arg = bun_args_split.first().map(|s| s.as_str());
+            let mut is_bun_subcommand =
+                first_bun_arg.map(|s| !s.starts_with('-')).unwrap_or(false) || bun_subcommand_mode;
+            for arg in &bun_args_split {
+                child_args.push(arg.clone());
+            }
+            // If the "script" token was actually a bun subcommand (parsed as script), inject it.
+            if bun_subcommand_mode && !is_bun_subcommand {
+                // shouldn't happen
+            }
+            if script_path.is_none()
+                && !is_eval
+                && opts.script.is_some()
+                && bun_args_split.is_empty()
+            {
+                // bun subcommand came through opts.script (e.g. "fmt")
+                child_args.push(opts.script.clone().unwrap());
+                is_bun_subcommand = true;
+            }
+
+            if is_eval {
+                if !is_bun_subcommand {
+                    child_args.push("-e".to_string());
+                }
+                child_args.push(opts.eval_code.clone().unwrap());
+                if !opts.script_args.is_empty() {
+                    child_args.push("--".to_string());
+                    child_args.extend(opts.script_args.iter().cloned());
+                }
+            } else if is_bun_subcommand {
+                // e.g. ntsx run --er bun --bun-args "check" script.ts  OR --bun-args "fmt" .
+                if let Some(ref sp) = script_path {
+                    child_args.push(sp.to_string_lossy().to_string());
+                }
+                child_args.extend(opts.script_args.iter().cloned());
+            } else {
+                // Default: run script/file with Bun (TS/JS/native).
+                if let Some(ref sp) = script_path {
+                    child_args.push("run".to_string());
+                    child_args.push(sp.to_string_lossy().to_string());
+                    child_args.extend(opts.script_args.iter().cloned());
+                } else {
+                    // no script: just run bun with provided args (e.g. --bun-args "--version")
+                }
+            }
+        } else if is_ts {
             if let Some(ref c_dir) = custom_node_dir {
                 let npx_path = if cfg!(windows) {
                     let npx_exe = c_dir.join("npx.exe");
@@ -861,7 +1056,11 @@ console.log('x')
         let err = parse_metadata_string(runtime).unwrap_err();
         assert!(err.contains("duplicate @runtime"), "{err}");
 
-        let invalid = "/**\n * @ntsx\n * @runtime {bun}\n */\n";
+        let bun = "/**\n * @ntsx\n * @runtime {bun}\n */\n";
+        let meta = parse_metadata_string(bun).unwrap();
+        assert_eq!(meta.runtime.as_deref(), Some("bun"));
+
+        let invalid = "/**\n * @ntsx\n * @runtime {deno}\n */\n";
         let err = parse_metadata_string(invalid).unwrap_err();
         assert!(err.contains("Invalid @runtime"), "{err}");
     }
@@ -963,7 +1162,15 @@ console.log('x')
         fs::write(&node, "#!/bin/sh\nexit 1\n").unwrap();
         fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let result = generate_lockfile(script.to_str().unwrap(), &[], Some(&node)).await;
+        let result = generate_lockfile_with_runtime(
+            script.to_str().unwrap(),
+            &[],
+            Some(&node),
+            None,
+            "node",
+            &[],
+        )
+        .await;
         assert!(result.is_err());
         assert!(!dir.join("app.js.lock").exists());
         let _ = fs::remove_dir_all(&dir);

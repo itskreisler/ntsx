@@ -224,6 +224,11 @@ impl Case {
         self
     }
 
+    pub fn install_bun(&mut self) -> PathBuf {
+        let (unix, windows) = bun_script("1.3.0");
+        self.write_exe(&self.fake_bin, "bun", &unix, &windows)
+    }
+
     pub fn install_node(&mut self) -> PathBuf {
         let (unix, windows) = node_script("system");
         let node = self.write_exe(&self.fake_bin, "node", &unix, &windows);
@@ -480,6 +485,41 @@ pub fn node_arch() -> &'static str {
         "x86" => "x86",
         other => other,
     }
+}
+
+fn bun_script(label: &str) -> (String, String) {
+    let unix = format!(
+        "if [ -n \"$NTSX_ARGV_FILE\" ]; then {{ printf 'bun'; for a in \"$@\"; do printf '\\t%s' \"$a\"; done; printf '\\n'; }} >> \"$NTSX_ARGV_FILE\"; fi\n\
+if [ \"${{1:-}}\" = \"--version\" ]; then printf 'v{label}\\n'; exit 0; fi\n\
+if [ \"${{1:-}}\" = \"install\" ]; then\n\
+  if [ -n \"$NTSX_BUN_INSTALL_ARGS_FILE\" ]; then {{ printf 'bun'; for a in \"$@\"; do printf '\\t%s' \"$a\"; done; printf '\\n'; }} >> \"$NTSX_BUN_INSTALL_ARGS_FILE\"; fi\n\
+  mkdir -p node_modules/.bin\n\
+  for pkg in $NTSX_FAKE_PACKAGES; do mkdir -p \"node_modules/$pkg\"; printf '{{\"name\":\"%s\",\"version\":\"0.0.0\"}}' \"$pkg\" > \"node_modules/$pkg/package.json\"; done\n\
+  exit \"${{NTSX_BUN_INSTALL_EXIT:-0}}\";\n\
+fi\n\
+if [ -n \"$NTSX_BUN_STDOUT\" ]; then printf '%s\\n' \"$NTSX_BUN_STDOUT\"; fi\n\
+if [ -n \"$NTSX_BUN_STDERR\" ]; then printf '%s\\n' \"$NTSX_BUN_STDERR\" >&2; fi\n\
+exit \"${{NTSX_BUN_EXIT:-0}}\"\n"
+    );
+    let windows = format!(
+        "if defined NTSX_ARGV_FILE echo bun %*>>\"%NTSX_ARGV_FILE%\"\r\n\
+if \"%~1\"==\"--version\" (echo v{label} & exit /b 0)\r\n\
+if \"%~1\"==\"install\" (\r\n\
+  if defined NTSX_BUN_INSTALL_ARGS_FILE echo bun %*>>\"%NTSX_BUN_INSTALL_ARGS_FILE%\"\r\n\
+  if not exist node_modules\\.bin mkdir node_modules\\.bin\r\n\
+  for %%P in (%NTSX_FAKE_PACKAGES%) do (\r\n\
+    if not exist node_modules\\%%P mkdir node_modules\\%%P\r\n\
+    > node_modules\\%%P\\package.json echo {{\"name\":\"%%P\",\"version\":\"0.0.0\"}}\r\n\
+  )\r\n\
+  if defined NTSX_BUN_INSTALL_EXIT exit /b %NTSX_BUN_INSTALL_EXIT%\r\n\
+  exit /b 0\r\n\
+)\r\n\
+if defined NTSX_BUN_STDOUT echo %NTSX_BUN_STDOUT%\r\n\
+if defined NTSX_BUN_STDERR echo %NTSX_BUN_STDERR% 1>&2\r\n\
+if defined NTSX_BUN_EXIT exit /b %NTSX_BUN_EXIT%\r\n\
+exit /b 0"
+    );
+    (unix, windows)
 }
 
 fn node_script(label: &str) -> (String, String) {

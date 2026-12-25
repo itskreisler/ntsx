@@ -63,14 +63,6 @@ pub fn deps_hash(with_list: &[String]) -> String {
     short_hash(&sorted.join("\0"))
 }
 
-pub fn cache_key(with_list: &[String], npm_args: &[String]) -> String {
-    let mut combined = vec![deps_hash(with_list)];
-    // `--npm-args` accepts the same shell-style grouped value as `--tsx-args`;
-    // hash the tokens actually passed to npm, not the raw grouping.
-    combined.extend(crate::run::split_args(npm_args));
-    short_hash(&combined.join("\0"))
-}
-
 fn dir_size(path: &Path) -> u64 {
     let mut total = 0;
     if let Ok(entries) = fs::read_dir(path) {
@@ -119,8 +111,8 @@ pub async fn cache_stats() -> Result<CacheStats, Box<dyn std::error::Error>> {
     if let Ok(entries) = fs::read_dir(&root) {
         for entry in entries.flatten() {
             let name = entry.file_name();
-            // `node/` holds downloaded runtimes, not a workspace.
-            if name != "node" && entry.path().is_dir() {
+            // runtime caches (node/bun) hold downloaded runtimes, not workspaces.
+            if name != "node" && name != "bun" && entry.path().is_dir() {
                 workspace_count += 1;
             }
         }
@@ -193,7 +185,9 @@ pub async fn prune_cache() -> Result<PruneResult, Box<dyn std::error::Error>> {
     let mut workspaces: Vec<PathBuf> = Vec::new();
     for entry in fs::read_dir(&root)?.flatten() {
         let path = entry.path();
-        if entry.file_name() != "node" && path.is_dir() {
+        let name = entry.file_name();
+        // runtime caches (node/bun) are not dependency workspaces
+        if name != "node" && name != "bun" && path.is_dir() {
             workspaces.push(path);
         }
     }
@@ -322,6 +316,24 @@ pub fn parse_spec(spec: &str) -> (String, String) {
 /// the package spec. npm exits non-zero (often 127) when the `node`
 /// interpreter itself cannot start, for example because a shared library such
 /// as `libatomic.so.1` is missing in a minimal container.
+fn last_error_line(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.trim_start_matches("npm ERR! ").to_string())
+}
+
+fn explain_bun_failure(stderr: &str, _code: Option<i32>) -> String {
+    let detail = last_error_line(stderr)
+        .map(|line| format!("bun reported: {line}"))
+        .unwrap_or_else(|| "bun did not print any error details.".to_string());
+    format!(
+        "{detail}\nHint: check package specs/versions and registry access. If Bun is missing, run with `--bun latest` to download it, or install Bun manually. You can pass extra flags with `--bun-args`."
+    )
+}
+
 fn explain_npm_failure(stderr: &str, code: Option<i32>) -> String {
     let lower = stderr.to_ascii_lowercase();
     let node_could_not_start = lower.contains("error while loading shared libraries")
@@ -374,18 +386,45 @@ fn explain_npm_failure(stderr: &str, code: Option<i32>) -> String {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageManager {
+    Npm,
+    Bun,
+}
+
+impl PackageManager {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PackageManager::Npm => "npm",
+            PackageManager::Bun => "bun",
+        }
+    }
+}
+
 pub async fn prepare_cache(
     with_list: &[String],
     target_dir: &Path,
     npm_args: &[String],
     _debug: bool,
 ) -> Result<NodeModulesStash, Box<dyn std::error::Error>> {
+    prepare_cache_with_pm(with_list, target_dir, npm_args, PackageManager::Npm, None).await
+}
+
+pub async fn prepare_cache_with_pm(
+    with_list: &[String],
+    target_dir: &Path,
+    install_args: &[String],
+    pm: PackageManager,
+    runtime_bin: Option<&Path>,
+) -> Result<NodeModulesStash, Box<dyn std::error::Error>> {
     let ws_hash = workspace_hash(target_dir);
     let ws_cache_dir = get_cache_root().join(ws_hash);
-    let dep_cache_dir = ws_cache_dir.join(cache_key(with_list, npm_args));
+    let mut key_parts = vec![pm.as_str().to_string(), deps_hash(with_list)];
+    key_parts.extend(crate::run::split_args(install_args));
+    let dep_cache_dir = ws_cache_dir.join(short_hash(&key_parts.join("\0")));
     let cache_node_modules = dep_cache_dir.join("node_modules");
     let marker = dep_cache_dir.join(COMPLETE_MARKER);
-    let npm_extra = crate::run::split_args(npm_args);
+    let extra_args = crate::run::split_args(install_args);
 
     fs::create_dir_all(&ws_cache_dir)?;
     fs::create_dir_all(&dep_cache_dir)?;
@@ -410,34 +449,46 @@ pub async fn prepare_cache(
         fs::write(&pkg_json_path, serde_json::to_string_pretty(&pkg_manifest)?)?;
         let _ = fs::remove_file(&marker);
 
-        if with_list.is_empty() && npm_extra.is_empty() {
-            // A lockfile for a script with no dependencies does not need npm.
+        if with_list.is_empty() && extra_args.is_empty() {
+            // A lockfile for a script with no dependencies does not need a package manager.
             fs::create_dir_all(&cache_node_modules)?;
             fs::write(&marker, b"empty\n")?;
         } else {
-            let npm_bin = crate::run::which("npm").unwrap_or_else(|| PathBuf::from("npm"));
-
-            let mut npm_cmd = crate::run::std_command(&npm_bin);
-            npm_cmd
-                .arg("install")
-                .arg("--no-audit")
-                .arg("--no-fund")
-                .current_dir(&dep_cache_dir);
-            for extra in &npm_extra {
-                npm_cmd.arg(extra);
-            }
-
-            let output = npm_cmd.output().map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    "Node.js is not installed or not found on PATH. Recommendation: run with '--node 26.15.0' to download the latest LTS version automatically.".to_string()
-                } else {
-                    format!("Failed to execute npm: {e}")
+            let output = match pm {
+                PackageManager::Npm => {
+                    let npm_bin = crate::run::which("npm").unwrap_or_else(|| PathBuf::from("npm"));
+                    let mut cmd = crate::run::std_command(&npm_bin);
+                    cmd.arg("install")
+                        .arg("--no-audit")
+                        .arg("--no-fund")
+                        .current_dir(&dep_cache_dir);
+                    for extra in &extra_args {
+                        cmd.arg(extra);
+                    }
+                    cmd.output().map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::NotFound {
+                            "Node.js/npm is not installed or not found on PATH. Recommendation: run with '--node 26.15.0' to download Node automatically, or use '--er bun --bun' to use Bun.".to_string()
+                        } else {
+                            format!("Failed to execute npm: {e}")
+                        }
+                    })?
                 }
-            })?;
+                PackageManager::Bun => {
+                    let bun_bin = runtime_bin
+                        .map(PathBuf::from)
+                        .or_else(crate::runtime::which_bun)
+                        .ok_or_else(|| "Bun is not installed or not found on PATH. Use --bun <version> to download it.".to_string())?;
+                    let mut cmd = crate::run::std_command(&bun_bin);
+                    cmd.arg("install").current_dir(&dep_cache_dir);
+                    // bun install reads package.json; forward extra args (e.g. --registry)
+                    for extra in &extra_args {
+                        cmd.arg(extra);
+                    }
+                    cmd.output()
+                        .map_err(|e| format!("Failed to execute bun: {e}"))?
+                }
+            };
 
-            // npm writes to both streams. Re-emit its output so the user keeps
-            // seeing exactly what npm printed, even though we capture it to be
-            // able to explain failures.
             io::stdout().write_all(&output.stdout)?;
             io::stderr().write_all(&output.stderr)?;
 
@@ -448,14 +499,18 @@ pub async fn prepare_cache(
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "terminated by signal".to_string());
                 let specs = if with_list.is_empty() {
-                    "npm arguments".to_string()
+                    "install arguments".to_string()
                 } else {
                     with_list.join(", ")
                 };
 
+                let hint = match pm {
+                    PackageManager::Npm => explain_npm_failure(&stderr, code),
+                    PackageManager::Bun => explain_bun_failure(&stderr, code),
+                };
                 return Err(format!(
-                    "npm install failed (exit code {code_display}) for: {specs}\n{}",
-                    explain_npm_failure(&stderr, code)
+                    "{} install failed (exit code {code_display}) for: {specs}\n{hint}",
+                    pm.as_str()
                 )
                 .into());
             }
@@ -539,17 +594,6 @@ mod tests {
             workspace_hash(Path::new("/tmp/a")),
             workspace_hash(Path::new("/tmp/a"))
         );
-    }
-
-    #[test]
-    fn npm_args_are_normalised_before_hashing() {
-        let deps = vec!["chalk".to_string()];
-        let grouped = vec!["--registry=https://example.test --no-fund".to_string()];
-        let split = vec![
-            "--registry=https://example.test".to_string(),
-            "--no-fund".to_string(),
-        ];
-        assert_eq!(cache_key(&deps, &grouped), cache_key(&deps, &split));
     }
 
     #[test]

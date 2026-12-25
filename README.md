@@ -216,6 +216,8 @@ ntsx cache prune            # clean up orphaned cache items
 
 ```
 ~/.cache/ntsx/                # on Windows: %USERPROFILE%\.cache\ntsx
+  node/<version>/             # downloaded Node runtimes
+  bun/<version>/              # downloaded Bun runtimes (latest or pinned)
   <workspaceHash>/            # isolated per project (never mixes projects)
     <depsHash>/               # isolated per dep set
       node_modules/
@@ -234,7 +236,9 @@ Run a script or inline code. TypeScript files use `tsx`; JavaScript files use No
 |------|-------------|
 | `-w, --with <pkg>` | Add an ephemeral dependency; repeat to add more |
 | `-e, --eval <code>` | Run inline code instead of a file |
-| `--eval-runtime <tsx\|node>` | Runtime for inline code; defaults to `tsx` |
+| `--eval-runtime <tsx\|node\|bun>`, `--er` | Runtime for inline code / script execution; defaults to `tsx` |
+| `--bun [version]` | Use Bun runtime (implies `--er bun`). Optionally pin/download a version (`--bun`, `--bun 1.2.3`, `--bun latest`) |
+| `--bun-args <flags>` | Forward flags/subcommands to Bun (install/run/check/lint/fmt/...). Repeatable |
 | `--tsx-args <flags>` | Forward flags to `tsx`; repeatable |
 | `--node-args <flags>` | Forward flags to Node; repeatable |
 | `--npm-args <flags>` | Forward flags to `npm install`; repeatable |
@@ -251,6 +255,22 @@ ntsx run --with chalk -w zod -e "import c from 'chalk'; console.log(c.green('hel
 
 # Use the long eval option and explicitly select tsx
 ntsx run --eval "console.log('hello')" --eval-runtime tsx
+
+# Use Bun runtime (native TS/JS). --er is an alias for --eval-runtime
+ntsx run --er bun -e "console.log(Bun.version)"
+ntsx run --bun -e "console.log('bun runtime')"
+ntsx run --bun 1.2.3 -e "console.log(Bun.version)"   # downloads/pins Bun version
+
+# If you already downloaded a Bun version before, `--er bun` reuses the latest cached Bun download
+ntsx run --er bun app.ts
+
+# With --with on Bun, ntsx uses Bun's own dependency installer (bun install)
+ntsx run --er bun --with zod -e "import {z} from 'zod'; console.log(z.string().parse('ok'))"
+
+# Use Bun native subcommands (check/lint/fmt/test/...)
+ntsx run --er bun --bun-args "check" app.ts
+ntsx run --er bun --bun-args "lint" .
+ntsx run --er bun --bun-args "fmt" .
 
 # Choose native Node for inline JavaScript and forward Node flags
 ntsx run --eval-runtime node --node-args "--trace-warnings" -e "console.log(process.version)"
@@ -280,15 +300,17 @@ ntsx run -e "console.log(process.argv)" -- --name=Kreisler -h
 ### `ntsx lock`
 
 Generate `<script>.lock` beside the script. `--with`/`-w` can be repeated to record
-dependencies; `--node` selects the Node version recorded in the lockfile.
+dependencies; `--node` selects the Node version recorded in the lockfile, and `--bun` / `--er bun`
+selects Bun for install+runtime metadata.
 
 ```bash
 ntsx lock --node 26.15.0 --with chalk -w zod app.js
+ntsx lock --er bun --with zod app.ts
 # Lockfile generated at app.js.lock
 ```
 
 Script metadata can provide dependencies, a Node version, and an inline runtime in a JSDoc block
-marked with `@ntsx`. A command-line `--node` value overrides the metadata value.
+marked with `@ntsx`. A command-line runtime/version flag overrides metadata values.
 
 ### `ntsx tool`
 

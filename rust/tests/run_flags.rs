@@ -71,7 +71,7 @@ fn run_eval_runtime_tsx_is_explicit() {
 #[test]
 fn run_rejects_an_invalid_eval_runtime() {
     let case = Case::new("run-eval-invalid");
-    let out = case.run(&["run", "--eval-runtime", "bun", "-e", "1"]);
+    let out = case.run(&["run", "--eval-runtime", "deno", "-e", "1"]);
     assert_failure(&out);
     assert_stderr_contains(&out, "tsx");
     assert_stderr_contains(&out, "node");
